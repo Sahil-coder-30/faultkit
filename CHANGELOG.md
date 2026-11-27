@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- Rewrote the agent skill (`skills/faultkit/SKILL.md`). Every signature, option and mapping is checked against the source. New: the full Express options table (`onError`, `generateRequestId`, `logger: false` and more), recipes for Fastify, Hono, Next.js, Lambda and Socket.io, the third-party error mapping table with `details` shapes, the logger options, a production masking table, testing and refactoring guides. Removed a link to an example that does not exist and the claim that `RateLimitError` sets `Retry-After`.
 - **CLI:** the old `--target claude` behavior (a faultkit block in `CLAUDE.md`) is now `--target claude-md`. `--target all` no longer writes to `CLAUDE.md`.
 
 - README: full guide to installing the agent skill with `npx faultkit init` (targets, files written, options, updating after an upgrade, manual install).

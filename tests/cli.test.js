@@ -111,7 +111,7 @@ function run() {
 
       const content = fs.readFileSync(expectedSkillPath, "utf8");
       assert(content.includes("name: faultkit"), "Skill content has correct frontmatter");
-      assert(content.includes("Agent Decision Tree"), "Skill contains decision tree");
+      assert(content.includes("## Pick the error class"), "Skill contains the error class guide");
 
       // 5c: Idempotent re-run
       const rerunRes = runCli("init", tempDir);

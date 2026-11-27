@@ -1,231 +1,90 @@
 ---
 name: faultkit
-description: Use when implementing, refactoring, or debugging backend error handling, HTTP status codes, OpenAPI error responses, Express error middleware, or Pino structured logging. Trigger on mentions of 'custom error', 'handle error', 'AppError', 'validation error', 'NotFoundError', 'createExpressErrorHandler', 'faultguard', or 'faultkit'.
+description: Error handling and structured logging for Node.js and TypeScript backends with the faultkit package. Use when throwing or designing API errors, choosing HTTP status codes, wiring an Express, Fastify, Hono, Koa, Lambda or Next.js error handler, formatting errors for Socket.io or message queues, mapping Prisma, Mongoose, Zod or Joi errors, masking 500s in production, adding request IDs, or logging with Pino. Also use when code imports "faultkit", "faultkit/express" or "faultkit/logger", or mentions AppError, ValidationError, NotFoundError, createExpressErrorHandler, toHttpResponse or faultguard.
 ---
 
-# FaultKit Skill
+# faultkit
 
-FaultKit provides framework-agnostic, OpenAPI-compliant error handling and cloud-native structured logging (Pino/Loki) for TypeScript and Node.js backends.
+faultkit gives a backend one error contract, typed error classes, and a safe Pino logger.
 
----
-
-## When to use this skill
-
-Trigger this skill whenever the user or task involves:
-- Implementing, reviewing, or refactoring error handling in a Node.js or TypeScript service.
-- Creating custom application error classes or throwing HTTP errors (400, 401, 403, 404, 409, 422, 429, 500, 503).
-- Setting up or fixing centralized Express error handling middleware (`createExpressErrorHandler`).
-- Structuring API error responses to guarantee an OpenAPI-compliant contract: `{ success: false, error: { code, message, details } }`.
-- Configuring structured JSON logging with Pino, request correlation IDs (`requestId`), or Grafana Loki ingestion.
-- Masking sensitive internal server error details in production while preserving stack traces in logs.
-- Redacting credentials (passwords, tokens, cookies, API keys) from application logs.
-
-## When NOT to use this skill
-
-- Frontend-only UI code (React, Vue, Svelte) — FaultKit is a backend runtime library (though frontend clients consume its standardized OpenAPI response schema via universal Axios/Fetch interceptors; see `examples/05-frontend-integration`).
-- GraphQL APIs where errors must follow GraphQL execution spec (`errors: [{ message, locations, path }]`).
-- gRPC services where responses require gRPC status codes rather than HTTP status codes.
-- Simple standalone scripts where `console.error` and `process.exit(1)` are sufficient.
-
----
-
-## Agent Decision Tree
-
-Use this decision logic when choosing APIs and integration patterns:
-
-```
-What is the task?
-├── 1. Throwing an error in domain or service logic?
-│   ├── Input validation failure (Zod, Joi, class-validator, manual)?
-│   │   └── USE: ValidationError(details, message?) [CRITICAL: details is 1st argument!]
-│   ├── Requested record / resource does not exist?
-│   │   └── USE: NotFoundError(message?, details?)
-│   ├── Authentication failure?
-│   │   ├── JWT / session expired? ──> USE: TokenExpiredError(message?, details?)
-│   │   ├── Malformed or invalid signature? ──> USE: TokenInvalidError(message?, details?)
-│   │   └── Missing credentials? ──> USE: UnauthorizedError(message?, details?)
-│   ├── Authenticated but lacks required role or permission?
-│   │   └── USE: ForbiddenError(message?, details?)
-│   ├── State conflict, duplicate key, or unique constraint violation?
-│   │   └── USE: ConflictError(message?, details?)
-│   ├── Syntactically malformed request or missing body?
-│   │   └── USE: BadRequestError(message?, details?)
-│   ├── Syntactically valid but semantic business rule violated?
-│   │   └── USE: UnprocessableEntityError(message?, details?)
-│   ├── Rate limit threshold exceeded?
-│   │   └── USE: RateLimitError(message?, { retryAfterSeconds })
-│   ├── Downstream database or microservice unreachable?
-│   │   └── USE: ServiceUnavailableError(message?, details?, { cause: err })
-│   ├── Upstream service timed out or returned garbage?
-│   │   └── USE: GatewayTimeoutError(...) (504) or BadGatewayError(...) (502)
-│   ├── Queue / event consumer failed to process a message?
-│   │   └── USE: MessageProcessingFailedError(message?, details?)
-│   ├── Unexpected system fault or programmer bug?
-│   │   └── USE: InternalServerError(message?, details?)
-│   └── Specialized business domain error?
-│       └── EXTEND: AppError with custom statusCode and errorCode
-│
-├── 2. Configuring HTTP error middleware?
-│   ├── Express service?
-│   │   └── USE: createExpressErrorHandler(options) from "faultkit/express"
-│   │       ├── MOUNT: as the absolute last middleware (after all routes)
-│   │       ├── MOUNT BEFORE IT: createNotFoundHandler() so unmatched routes return JSON 404
-│   │       ├── EXPRESS 4 ASYNC ROUTES: wrap with asyncHandler(fn)
-│   │       ├── AUTO-COERCES: Mongoose, MongoDB 11000, Prisma, Zod, Joi, http-errors
-│   │       └── ENSURE: 4-argument signature (err, req, res, next)
-│   ├── Fastify / Hono / Koa / Lambda / Next.js (needs a status code)?
-│   │   └── USE: const { statusCode, body } = toHttpResponse(err, { requestId }) from "faultkit"
-│   └── WebSockets (Socket.io) / Message Queues (RabbitMQ)?
-│       └── USE: toErrorResponse(err, { requestId }) or formatError(err) from "faultkit"
-│
-├── 3. Logging events or tracing requests?
-│   ├── Zero-config application logging? ──> USE: logger from "faultkit"
-│   ├── Request correlation / tracing? ──> USE: logger.child({ requestId })
-│   ├── Microservice-specific configuration? ──> USE: createLogger(options) from "faultkit"
-│   └── Logging caught error? ──> USE: logger.error({ err }, "context message")
-│
-├── 4. Initializing agent configuration in a workspace?
-│   └── RUN: npx faultkit init --help
-│
-└── 5. Frontend error consumption & client interceptors?
-    ├── Guaranteed contract: { success: false, error: { code, message, details, requestId }, requestId }
-    ├── Axios / Fetch interceptor: toast error.message, map error.details to form inputs on VALIDATION_ERROR
-    ├── Auth session cleanup: redirect to login on UNAUTHORIZED or TOKEN_EXPIRED
-    └── User support & tracing: show error.requestId; dev looks up in Loki: {service="api"} |= "<requestId>"
-```
-
-### Absolute Rules (NEVER & PREFER)
-
-- **NEVER** instantiate `AppError` directly (`new AppError(...)`). It is an abstract class. Choose a concrete subclass or extend it.
-- **NEVER** swap parameter order in `ValidationError`. It takes `(details, message?)`, NOT `(message, details)`.
-- **NEVER** import `createExpressErrorHandler` from `"faultkit"`. Import from the subpath export `"faultkit/express"`.
-- **NEVER** mount `createExpressErrorHandler()` before routes. Express error handlers only catch errors from routes registered before them.
-- **NEVER** create an Express error middleware with fewer than 4 arguments `(err, req, res, next)`. Express uses `fn.length === 4` to identify error handlers.
-- **NEVER** send `err.toJSON()` straight to clients. It does not mask 5xx messages. Use `toHttpResponse(err)` or `toErrorResponse(err)`.
-- **NEVER** make `errorCoercer` async. Coercers must return synchronously; a returned Promise is ignored.
-- **NEVER** put passwords, tokens, or PII into `details` for 4xx errors. When `isOperational` is `true`, `details` is serialized directly into the client JSON response.
-- **PREFER** `logger.error({ err }, "msg")` over `logger.error(err.message)`. FaultKit's Pino serializer extracts `statusCode`, `errorCode`, `isOperational`, `details`, and `stack` from `{ err }`.
-- **PREFER** specific error subclasses (`TokenExpiredError`, `ForbiddenError`, `ConflictError`) over generic `BadRequestError` or `InternalServerError`.
-
----
-
-## API Reference & Signatures
-
-All error classes extend `AppError` and are imported from `"faultkit"`.
-
-Every class takes `(message?, details?, options?)` where `options` is `{ cause?: unknown }`.
-The only exception is `ValidationError`, which takes `(details, message?, options?)`.
-
-| Class | HTTP Status | Error Code (`ErrorCode.*`) | `isOperational` |
-|---|---|---|---|
-| `BadRequestError` | 400 | `BAD_REQUEST` | `true` |
-| `ValidationError` | 400 | `VALIDATION_ERROR` | `true` |
-| `UnauthorizedError` | 401 | `UNAUTHORIZED` | `true` |
-| `TokenExpiredError` | 401 | `TOKEN_EXPIRED` | `true` |
-| `TokenInvalidError` | 401 | `TOKEN_INVALID` | `true` |
-| `ForbiddenError` | 403 | `FORBIDDEN` | `true` |
-| `NotFoundError` | 404 | `NOT_FOUND` | `true` |
-| `ConflictError` | 409 | `CONFLICT` | `true` |
-| `UnprocessableEntityError` | 422 | `UNPROCESSABLE_ENTITY` | `true` |
-| `RateLimitError` | 429 | `RATE_LIMIT_EXCEEDED` | `true` |
-| `InternalServerError` | 500 | `INTERNAL_SERVER_ERROR` | `false` |
-| `MessageProcessingFailedError` | 500 | `MESSAGE_PROCESSING_FAILED` | `false` |
-| `BadGatewayError` | 502 | `BAD_GATEWAY` | `false` |
-| `ServiceUnavailableError` | 503 | `SERVICE_UNAVAILABLE` | `false` |
-| `GatewayTimeoutError` | 504 | `GATEWAY_TIMEOUT` | `false` |
-| `ContextWindowExceededError` | 400 | `CONTEXT_WINDOW_EXCEEDED` | `true` |
-| `ContentFilteredError` | 400 | `CONTENT_FILTERED` | `true` |
-| `InsufficientCreditsError` | 402 | `INSUFFICIENT_CREDITS` | `true` |
-| `ModelNotFoundError` | 404 | `MODEL_NOT_FOUND` | `true` |
-| `ModelRateLimitError` | 429 | `MODEL_RATE_LIMIT` | `true` |
-| `LlmProviderDownError` | 503 | `LLM_PROVIDER_DOWN` | `false` |
-
-Helpers from `"faultkit"`: `toHttpResponse`, `toErrorResponse`, `formatError`, `coerceToAppError`, `errorCodeFromStatus`, `sanitizeDetails`, `normalizeRequestId`.
-Helpers from `"faultkit/express"`: `createExpressErrorHandler`, `createNotFoundHandler`, `asyncHandler`.
-
-> ⚠️ **CRITICAL SIGNATURE TRAP:**
-> `ValidationError` takes `(details, message)` — details is FIRST:
-> ```typescript
-> // CORRECT:
-> throw new ValidationError(result.error.flatten().fieldErrors, "Validation failed");
-> 
-> // WRONG:
-> throw new ValidationError("Validation failed", result.error.flatten().fieldErrors);
-> ```
-
-### Logger & Observability Reference
-
-FaultKit provides a zero-config, pre-hardened Pino logger optimized for cloud log aggregators (Grafana Loki, Datadog, AWS CloudWatch).
-
-Available from root `"faultkit"` or subpath export `"faultkit/logger"`:
-
-| Export | Type | Description |
-|---|---|---|
-| `logger` | `Logger` (Pino) | Ready-to-use singleton configured with ISO-8601 timestamps, AppError serializer, and credential redaction. |
-| `createLogger(options)` | `(options?: FaultKitLoggerOptions) => Logger` | Factory to instantiate custom service loggers with microservice name, custom log levels, and custom redact keys. |
-| `createAppErrorSerializer()` | `(options?) => (err: unknown) => Record<string, unknown>` | Custom Pino error serializer that extracts `statusCode`, `errorCode`, `isOperational`, `details`, and `stack`. |
-| `DEFAULT_REDACT_KEYS` | `string[]` | Default array of sensitive fields automatically redacted (`authorization`, `cookie`, `password`, `token`, etc.). |
-
-#### `FaultKitLoggerOptions`
-```typescript
-interface FaultKitLoggerOptions {
-  service?: string;            // Service name for Loki filtering (default: process.env.SERVICE_NAME || 'api')
-  level?: LogLevel;            // 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent' (default: 'info')
-  redact?: string[];           // Property paths to sanitize (default: DEFAULT_REDACT_KEYS)
-  base?: Record<string, any> | null; // Merged into every entry (default has pid, hostname, service; null keeps only service)
-  includeStackInLog?: boolean; // Whether to serialize stack traces (default: true)
-  destination?: DestinationStream; // Custom writable output stream
-}
-```
-
----
-
-## Guaranteed OpenAPI Response Envelope
-
-Every error response strictly matches this schema:
+Every error response has exactly this shape, whatever was thrown:
 
 ```json
 {
   "success": false,
-  "error": {
-    "code": "STRING_ENUM",
-    "message": "Safe human-readable message",
-    "details": null,
-    "requestId": "optional-correlation-id"
-  },
-  "requestId": "optional-correlation-id"
+  "error": { "code": "NOT_FOUND", "message": "User 42 not found", "details": null, "requestId": "abc-123" },
+  "requestId": "abc-123"
 }
 ```
 
-### Production Security Invariant
-In production (`NODE_ENV === "production"`):
-- **4xx Operational Errors:** Real message and structured `details` are sent to the client.
-- **5xx Non-Operational Errors:** The message is masked with `genericServerErrorMessage` ("An unexpected error occurred. Our team has been notified.") and `details` is set to `null`. Stack traces are NEVER returned over HTTP.
+`requestId` appears only when one is known. Clients switch on `error.code`, never on the message text.
 
----
+## Rules that prevent the common bugs
 
-## Implementation Recipes
+1. **`ValidationError` takes `details` first.** `new ValidationError(fieldErrors, "message")`. Every other class takes `(message?, details?, options?)`.
+2. **Import Express helpers from `"faultkit/express"`**, never from `"faultkit"`. The root entry has no Express code.
+3. **Mount order in Express:** routes, then `createNotFoundHandler()`, then `createExpressErrorHandler()` last.
+4. **Never `new AppError(...)`.** It is abstract. Use a built-in class or `extend AppError`.
+5. **Never send `err.toJSON()` or `err.message` to a client.** They skip production masking. Use `toHttpResponse(err)` or `toErrorResponse(err)`.
+6. **Never put secrets or PII in `details` of a 4xx error.** Operational errors send `details` to the client as is.
+7. **Keep the original error as `cause`** when you wrap one: `new ServiceUnavailableError("Payments down", null, { cause: err })`. The cause is logged, never sent.
+8. **`errorCoercer` must be synchronous.** A returned Promise is ignored.
+9. **Log errors as `logger.error({ err }, "what failed")`**, not `logger.error(err.message)`. The serializer reads `statusCode`, `errorCode`, `details`, `cause` and `stack` from `err`.
+10. **In Express 4, wrap async routes in `asyncHandler`.** Otherwise a rejected promise never reaches the error handler. Express 5 does not need it, but it is harmless.
 
-### Recipe 1: Service Layer Validation & Errors
-```typescript
-import { NotFoundError, ValidationError, ConflictError } from "faultkit";
+## Pick the error class
 
-export async function registerUser(input: { email: string; name: string }) {
-  if (!input.email || !input.email.includes("@")) {
-    throw new ValidationError({ email: ["Valid email required"] }, "Invalid user input");
-  }
+All classes are imported from `"faultkit"` and accept `(message?, details?, { cause? })`, except `ValidationError(details?, message?, { cause? })`. Every argument has a sensible default message.
 
-  const existing = await db.users.findByEmail(input.email);
-  if (existing) {
-    throw new ConflictError("Email already in use", { field: "email" });
-  }
+| Situation | Class | Status | `error.code` |
+|---|---|---|---|
+| Malformed request, bad id format, missing body | `BadRequestError` | 400 | `BAD_REQUEST` |
+| Field-level input errors (form or schema validation) | `ValidationError` | 400 | `VALIDATION_ERROR` |
+| No credentials | `UnauthorizedError` | 401 | `UNAUTHORIZED` |
+| Session or JWT expired | `TokenExpiredError` | 401 | `TOKEN_EXPIRED` |
+| Bad token signature or format | `TokenInvalidError` | 401 | `TOKEN_INVALID` |
+| Logged in but not allowed | `ForbiddenError` | 403 | `FORBIDDEN` |
+| Record or route does not exist | `NotFoundError` | 404 | `NOT_FOUND` |
+| Duplicate, version clash, invalid state change | `ConflictError` | 409 | `CONFLICT` |
+| Valid input that breaks a business rule | `UnprocessableEntityError` | 422 | `UNPROCESSABLE_ENTITY` |
+| Too many requests | `RateLimitError` | 429 | `RATE_LIMIT_EXCEEDED` |
+| Bug or unexpected state | `InternalServerError` | 500 | `INTERNAL_SERVER_ERROR` |
+| Queue or event consumer failed | `MessageProcessingFailedError` | 500 | `MESSAGE_PROCESSING_FAILED` |
+| Upstream returned garbage | `BadGatewayError` | 502 | `BAD_GATEWAY` |
+| Database or dependency down | `ServiceUnavailableError` | 503 | `SERVICE_UNAVAILABLE` |
+| Upstream timed out | `GatewayTimeoutError` | 504 | `GATEWAY_TIMEOUT` |
 
-  return await db.users.create(input);
-}
+AI and LLM services have their own classes:
+
+| Situation | Class | Status | `error.code` |
+|---|---|---|---|
+| Prompt too long for the model | `ContextWindowExceededError` | 400 | `CONTEXT_WINDOW_EXCEEDED` |
+| Blocked by safety filters | `ContentFilteredError` | 400 | `CONTENT_FILTERED` |
+| User is out of credits | `InsufficientCreditsError` | 402 | `INSUFFICIENT_CREDITS` |
+| Unknown model name | `ModelNotFoundError` | 404 | `MODEL_NOT_FOUND` |
+| Provider rate limit hit | `ModelRateLimitError` | 429 | `MODEL_RATE_LIMIT` |
+| Provider outage | `LlmProviderDownError` | 503 | `LLM_PROVIDER_DOWN` |
+
+Every 4xx class is **operational** (`isOperational: true`): its message and `details` reach the client and it is logged at `warn`. Every 5xx class is **non-operational**: it is logged at `error`, and in production the client gets a generic message and `details: null`.
+
+Prefer the most specific class. `TokenExpiredError` lets the client refresh a session; a generic `UnauthorizedError` does not.
+
+```ts
+import { ValidationError, NotFoundError, ConflictError, ServiceUnavailableError } from "faultkit";
+
+throw new ValidationError({ email: ["Must be a valid email"] }, "Invalid sign-up data");
+throw new NotFoundError(`Order ${id} not found`);
+throw new ConflictError("Email already registered", { field: "email" });
+throw new ServiceUnavailableError("Payment provider unavailable", null, { cause: err });
 ```
 
-### Recipe 2: Express 4 & Express 5 Middleware Setup
-```typescript
+Use the `ErrorCode` constant instead of string literals when you compare codes: `if (err.errorCode === ErrorCode.NOT_FOUND)`.
+
+`RateLimitError` does not set a `Retry-After` header. Set it yourself before throwing if clients need it, and put the value in `details` too: `new RateLimitError(undefined, { retryAfterSeconds: 30 })`.
+
+## Express setup
+
+```ts
 import express from "express";
 import { NotFoundError } from "faultkit";
 import { createExpressErrorHandler, createNotFoundHandler, asyncHandler } from "faultkit/express";
@@ -233,160 +92,240 @@ import { createExpressErrorHandler, createNotFoundHandler, asyncHandler } from "
 const app = express();
 app.use(express.json());
 
-// Routes... asyncHandler forwards rejected promises to next(err) (needed in Express 4)
-app.get("/api/users/:id", asyncHandler(async (req, res) => {
-  const user = await getUser(req.params.id);
+app.get("/users/:id", asyncHandler(async (req, res) => {
+  const user = await users.find(req.params.id);
   if (!user) throw new NotFoundError(`User ${req.params.id} not found`);
   res.json({ success: true, data: user });
 }));
 
-// 404 Catch-All: unmatched routes return the JSON contract instead of an HTML page
-app.use(createNotFoundHandler());
-
-// Mount Centralized Error Handler (MUST BE LAST)
-app.use(createExpressErrorHandler({
-  genericServerErrorMessage: "An unexpected error occurred. Please contact support.",
-  includeStackInLog: process.env.NODE_ENV !== "production",
-}));
+app.use(createNotFoundHandler());      // unmatched routes become a JSON 404
+app.use(createExpressErrorHandler());  // always last
 ```
 
-### Recipe 3: Structured Logging & Request Correlation
-```typescript
-import { logger, createLogger } from "faultkit";
+`createExpressErrorHandler(options?)` options, all optional:
 
-// 1. Correlate requests with child logger
-app.use((req, res, next) => {
-  req.log = logger.child({
-    requestId: req.headers["x-request-id"] || crypto.randomUUID(),
-    path: req.originalUrl,
-  });
-  next();
-});
-
-// 2. Log errors with { err } for full AppError serialization in Grafana Loki
-try {
-  await processPayment();
-} catch (err) {
-  logger.error({ err }, "Payment processing failed");
-}
-```
-
-### Recipe 4: Custom Domain Errors
-```typescript
-import { AppError, type ErrorCodeValue } from "faultkit";
-
-export class InsufficientFundsError extends AppError {
-  constructor(available: number, required: number) {
-    super(
-      `Insufficient balance. Available: ${available}, required: ${required}`,
-      422,
-      "INSUFFICIENT_FUNDS",
-      { available, required },
-      true // isOperational = true
-    );
-  }
-}
-```
-
-### Recipe 5: Mongoose & Custom Error Coercion in Express
-```typescript
-import { createExpressErrorHandler } from "faultkit/express";
-import { ConflictError } from "faultkit";
-
-app.use(createExpressErrorHandler({
-  // Built-in: Mongoose ValidationError / CastError, MongoDB 11000, Prisma P2002 / P2025 / P2003 / P2000,
-  // ZodError, Joi ValidationError and http-errors (err.status) are mapped automatically.
-  // Optional custom coercion (must be synchronous) for anything else, e.g. Stripe:
-  errorCoercer: (err: any) => {
-    if (err?.type === "StripeCardError") {
-      return new ConflictError("The card was declined.");
-    }
-  },
-  includeRequestId: true, // extracts x-request-id into logs and error responses
-}));
-```
-
-### Recipe 6: WebSockets (Socket.io) & Message Queues (RabbitMQ)
-```typescript
-import { toErrorResponse, formatError, logger } from "faultkit";
-
-// Socket.io event:
-socket.on("agent:invoke", async (data) => {
-  try {
-    await runAgent(data);
-  } catch (err) {
-    socket.emit("agent:error", toErrorResponse(err, { requestId: data.requestId }));
-  }
-});
-
-// RabbitMQ consumer:
-channel.consume("task_queue", async (msg) => {
-  try {
-    await processTask(msg);
-  } catch (err) {
-    const envelope = formatError(err, { requestId: msg.properties.correlationId });
-    logger.error({ err, envelope }, "Task worker error");
-  }
-});
-```
-
-### Recipe 7: Universal Frontend Error Parsing (Axios / Fetch)
-FaultKit guarantees that 100% of error responses follow this OpenAPI schema:
-`{ success: false, error: { code, message, details, requestId }, requestId }`
-
-```typescript
-// Universal Axios response interceptor for React, Next.js, Vue, Svelte
-api.interceptors.response.use(
-  (res) => res,
-  (axiosError) => {
-    const errorData = axiosError.response?.data?.error;
-    if (!errorData) {
-      toast.error("Network or connection error. Please try again.");
-      return Promise.reject(axiosError);
-    }
-
-    // 1. Toast Notification (500 crashes are safely masked in production)
-    toast.error(errorData.message);
-
-    // 2. Form Field Errors (map directly to React Hook Form / Formik fields)
-    if (errorData.code === "VALIDATION_ERROR" && errorData.details) {
-      setFormErrors(errorData.details);
-    }
-
-    // 3. Auth Redirection
-    if (errorData.code === "UNAUTHORIZED" || errorData.code === "TOKEN_EXPIRED") {
-      localStorage.removeItem("auth_token");
-      window.location.href = "/login";
-    }
-
-    // 4. Observability & Support (User quotes ID; backend searches Loki)
-    if (errorData.requestId) {
-      console.error(`[FaultKit] Support Reference ID: ${errorData.requestId}`);
-    }
-
-    return Promise.reject(errorData);
-  }
-);
-```
-
----
-
-## Anti-Patterns Checklist
-
-| Anti-Pattern | Correct Pattern | Reason |
+| Option | Default | Use it to |
 |---|---|---|
-| `import { createExpressErrorHandler } from "faultkit"` | `import { createExpressErrorHandler } from "faultkit/express"` | Keeps core bundle zero-dependency for non-Express consumers |
-| `new ValidationError("Bad input", errors)` | `new ValidationError(errors, "Bad input")` | `ValidationError` requires `details` as the first argument |
-| `app.use(createExpressErrorHandler())` before routes | Mount `createExpressErrorHandler()` after all routes | Routes mounted after error handler bypass error handling |
-| `logger.error(err.message)` | `logger.error({ err }, "Context message")` | Serializer requires `{ err }` object to extract status and code |
-| `new AppError("msg", 400, "BAD_REQUEST")` | `new BadRequestError("msg")` | `AppError` is abstract; use concrete subclasses |
-| Expecting custom 500 messages in production clients | Rely on server-side logs | Production masking prevents credential and stack trace leaks |
+| `logger` | built-in Pino logger | Pass your own Pino, Winston, Bunyan or `console`. `false` turns logging off |
+| `loggerStyle` | `"auto"` | Force `"object-first"` (Pino, Bunyan) or `"message-first"` (console, Winston) |
+| `includeStackInLog` | `NODE_ENV !== "production"` | Include stack traces in logs. Never sent to clients |
+| `isProduction` | `NODE_ENV === "production"` | Force masking on or off |
+| `genericServerErrorMessage` | "An unexpected error occurred. Our team has been notified." | Text clients see for masked 5xx errors |
+| `errorCoercer` | none | Map other library errors to faultkit classes (sync only) |
+| `includeRequestId` | `true` | Put the request ID in logs, the body and the response header |
+| `requestIdHeader` | `"x-request-id"` | Header read for the ID and echoed in the response |
+| `getRequestId` | `req.id`, `req.requestId`, `req.correlationId`, then headers | Read the ID from somewhere else |
+| `generateRequestId` | `false` | `true` creates a UUID when the request has none, or pass a function |
+| `onError` | none | Report to Sentry or metrics: `(appError, req, originalError) => void`. Errors it throws are ignored |
 
----
+`createNotFoundHandler({ message })` accepts a string or `(req) => string`.
 
-## CLI Tooling
+Production-ready example:
 
-FaultKit includes a safe, zero-dependency CLI. Run with `--help` first:
-- `npx faultkit init --help` — Configure AI agent skills (.agents, Claude Code, Cursor, Copilot, CLAUDE.md).
-- `npx faultkit info` — Inspect OpenAPI contract and exported subpaths.
-- `npx faultkit --version` — Print installed version (v1.2.1).
+```ts
+app.use(createExpressErrorHandler({
+  generateRequestId: true,
+  onError: (error, req, original) => {
+    if (!error.isOperational) Sentry.captureException(original);
+  },
+}));
+```
+
+## Other frameworks and transports
+
+Outside Express, use `toHttpResponse(err, options?)`. It never throws, and returns `{ statusCode, body, error }`: send `statusCode` and `body`, and log `error` (the normalized `AppError`). Options: `requestId`, `isProduction`, `genericServerErrorMessage`, `errorCoercer`.
+
+**Fastify**
+
+```ts
+import { toHttpResponse } from "faultkit";
+
+app.setErrorHandler((err, request, reply) => {
+  const { statusCode, body, error } = toHttpResponse(err, { requestId: request.id });
+  request.log[error.isOperational ? "warn" : "error"]({ err: error }, error.message);
+  reply.status(statusCode).send(body);
+});
+```
+
+**Hono**
+
+```ts
+app.onError((err, c) => {
+  const { statusCode, body } = toHttpResponse(err, { requestId: c.req.header("x-request-id") });
+  return c.json(body, statusCode as any);
+});
+```
+
+**Next.js route handler (App Router)**
+
+```ts
+export async function GET(req: Request) {
+  try {
+    return Response.json({ success: true, data: await loadData() });
+  } catch (err) {
+    const { statusCode, body } = toHttpResponse(err, { requestId: req.headers.get("x-request-id") ?? undefined });
+    return Response.json(body, { status: statusCode });
+  }
+}
+```
+
+**AWS Lambda**
+
+```ts
+export const handler = async (event, context) => {
+  try {
+    return { statusCode: 200, body: JSON.stringify({ success: true, data: await run(event) }) };
+  } catch (err) {
+    const { statusCode, body, error } = toHttpResponse(err, { requestId: context.awsRequestId });
+    logger.error({ err: error }, "Lambda failed");
+    return { statusCode, headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
+  }
+};
+```
+
+**Socket.io, queues and anything without a status code:** use `toErrorResponse(err, options?)` (alias `formatError`). It returns only the body.
+
+```ts
+socket.on("order:create", async (data, ack) => {
+  try {
+    ack({ success: true, data: await createOrder(data) });
+  } catch (err) {
+    ack(toErrorResponse(err, { requestId: data.requestId }));
+  }
+});
+```
+
+## Third-party errors are mapped for you
+
+The Express handler, `toHttpResponse` and `toErrorResponse` all run `coerceToAppError`, so you can let these errors bubble up:
+
+| Thrown error | Becomes | `details` |
+|---|---|---|
+| `ZodError` (v3, v4) | `ValidationError` 400 | `{ "address.zip": ["Required"] }` (path joined with dots, `_root` for top level) |
+| Joi `ValidationError` | `ValidationError` 400 | same field map |
+| Mongoose `ValidationError` | `ValidationError` 400 | `{ field: ["message"] }` |
+| Mongoose `CastError` | `BadRequestError` 400 | `{ path, value }` |
+| Mongoose `DocumentNotFoundError` | `NotFoundError` 404 | |
+| MongoDB duplicate key (11000) | `ConflictError` 409 | the duplicated key values |
+| Prisma `P2002` unique constraint | `ConflictError` 409 | `{ fields }` |
+| Prisma `P2025` record not found | `NotFoundError` 404 | |
+| Prisma `P2003` foreign key | `ConflictError` 409 | `{ field }` |
+| Prisma `P2000` value too long | `BadRequestError` 400 | `{ field }` |
+| Error with `status` or `statusCode` (http-errors, body-parser) | that status, code from `errorCodeFromStatus` | |
+| Anything else, including thrown strings | `InternalServerError` 500 | |
+
+So do not hand-write `try/catch` around Prisma or Zod just to translate errors. Only catch when you want a different message or class.
+
+For other libraries, add an `errorCoercer`. Return an `AppError` to use it, or `undefined` to fall through to the default mapping:
+
+```ts
+createExpressErrorHandler({
+  errorCoercer: (err: any) => {
+    if (err?.type === "StripeCardError") return new UnprocessableEntityError("The card was declined.", { decline: err.code });
+  },
+});
+```
+
+## Custom domain errors
+
+Extend `AppError` when no built-in class fits. Constructor: `(message, statusCode, errorCode, details?, isOperational = true, options?)`.
+
+```ts
+import { AppError, type AppErrorOptions } from "faultkit";
+
+export class InsufficientBalanceError extends AppError {
+  constructor(available: number, required: number, options?: AppErrorOptions) {
+    super("Not enough balance for this payment.", 422, "INSUFFICIENT_BALANCE", { available, required }, true, options);
+  }
+}
+```
+
+- Use `UPPER_SNAKE_CASE` codes and keep them stable: clients depend on them.
+- Pass `isOperational: false` only for errors whose message must stay hidden in production.
+- `instanceof AppError` works across duplicate copies of faultkit (CJS and ESM in one process).
+
+## Logging
+
+```ts
+import { logger, createLogger } from "faultkit";      // or from "faultkit/logger"
+
+logger.info({ orderId }, "Order created");
+logger.error({ err }, "Payment capture failed");      // always pass the error as { err }
+
+const log = createLogger({ service: "payments-api", level: "debug" });
+const reqLog = log.child({ requestId });              // every line carries the request ID
+```
+
+`createLogger(options?)` options:
+
+| Option | Default | Notes |
+|---|---|---|
+| `service` | `SERVICE_NAME` env or `"api"` | Added to every line, for filtering in Loki or Datadog |
+| `level` | `LOG_LEVEL` env or `"info"` | An invalid level falls back to `info` instead of crashing |
+| `redact` | `DEFAULT_REDACT_KEYS` | Passwords, tokens, cookies, API keys and auth headers are already redacted. Spread the default list when adding keys: `[...DEFAULT_REDACT_KEYS, "ssn"]` |
+| `base` | `{ pid, hostname }` | Extra fields on every line. `null` keeps only `service` |
+| `includeStackInLog` | `true` | Serialize stack traces |
+| `destination` | stdout | Any Pino destination stream |
+| `pinoOptions` | none | Raw Pino options for anything else |
+
+Output is JSON with ISO timestamps, ready for Grafana Loki, Datadog or CloudWatch. Do not add `pino-pretty` in production.
+
+## Production masking
+
+| | 4xx (operational) | 5xx (non-operational), production | 5xx, development |
+|---|---|---|---|
+| `message` to client | Original | `genericServerErrorMessage` | Original |
+| `details` to client | Sanitized `details` | `null` | Sanitized `details` |
+| Stack trace to client | Never | Never | Never |
+| Log level | `warn` | `error` | `error` |
+
+So write 5xx messages for developers and 4xx messages for end users.
+
+## Client side
+
+Clients can rely on the contract for every failure:
+
+- Show `error.message` to the user.
+- On `VALIDATION_ERROR`, map `error.details` (field to messages) onto form fields.
+- On `TOKEN_EXPIRED`, refresh the session. On `UNAUTHORIZED` or `TOKEN_INVALID`, send the user to sign in.
+- Show `requestId` as a support reference, so the backend log line can be found.
+
+## Testing
+
+Assert on the contract, not on the message text:
+
+```ts
+import request from "supertest";
+import { ErrorCode } from "faultkit";
+
+const res = await request(app).get("/users/does-not-exist");
+expect(res.status).toBe(404);
+expect(res.body).toMatchObject({ success: false, error: { code: ErrorCode.NOT_FOUND } });
+```
+
+In unit tests, assert the class: `await expect(getUser("x")).rejects.toBeInstanceOf(NotFoundError)`.
+
+## Refactoring existing code
+
+When you migrate a codebase to faultkit:
+
+1. Replace `res.status(404).json({ message })` style responses with `throw new NotFoundError(message)`.
+2. Delete hand-written error middleware and per-route `catch` blocks that only format a response. Mount `createExpressErrorHandler()` once.
+3. Remove translation code for Zod, Joi, Mongoose and Prisma errors. faultkit maps them.
+4. Replace `console.error(err)` with `logger.error({ err }, "context")`.
+5. Search the frontend for checks on old error shapes and switch them to `error.code`.
+
+## Not for
+
+- GraphQL responses (`errors: [...]` per the GraphQL spec). You can still throw faultkit errors in resolvers and map them in `formatError`.
+- gRPC status codes.
+- Frontend code, except reading the contract above.
+
+## Reference
+
+- Root `"faultkit"`: all error classes, `AppError`, `ErrorCode`, `toHttpResponse`, `toErrorResponse`, `formatError`, `coerceToAppError`, `errorCodeFromStatus`, `toErrorStatus`, `sanitizeDetails`, `normalizeRequestId`, `logger`, `createLogger`, `createAppErrorSerializer`, `DEFAULT_REDACT_KEYS`, and the types `ErrorResponse`, `ErrorPayload`, `ErrorCoercer`, `ErrorCodeValue`, `FormatErrorOptions`, `HttpErrorResponse`, `AppErrorOptions`, `FaultKitLoggerOptions`.
+- `"faultkit/express"`: `createExpressErrorHandler`, `createNotFoundHandler`, `asyncHandler`.
+- `"faultkit/logger"`: the logger exports on their own.
+- CLI: `npx faultkit info` prints the contract and exports. `npx faultkit init` installs this skill for Claude Code, Codex and Antigravity.
+
+This skill matches faultkit v1.2.1. Run `npx faultkit init --force` after upgrading to refresh it.
