@@ -6,6 +6,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-11-27
+
+Security and hardening release with two breaking changes. See "Upgrading from 1.x" below.
+
+### Upgrading from 1.x
+
+1. **Custom errors with a 4xx `status`.** An `Error` with a 4xx `status` or `statusCode` and no `expose` flag now returns 502 `BAD_GATEWAY` instead of its own status. If you throw your own errors this way, either extend `AppError` (recommended) or set `expose = true`:
+
+   ```ts
+   // Before: returned 404 in 1.x, returns 502 in 2.0
+   throw Object.assign(new Error("Not found"), { status: 404 });
+
+   // After
+   throw new NotFoundError("Not found");
+   // or
+   throw Object.assign(new Error("Not found"), { status: 404, expose: true });
+   ```
+
+   Errors from `http-errors`, body-parser, Koa, Fastify (`FST_*`), Hono `HTTPException` and plain objects are not affected.
+
+2. **`toJSON` with a string.** `err.toJSON("req-1")` no longer sets the request ID. Use `err.toJSON({ requestId: "req-1" })`.
+
+3. **Agent skill.** Run `npx faultkit init --force` to refresh the installed skill.
+
 ### Added
 
 - `withFaultkit(handler, options?)` for fetch-style handlers (Next.js App Router, Bun, Workers). Catches throws, logs them, handles the request ID and returns the JSON contract.
@@ -95,7 +119,8 @@ Bug-fix and hardening release. No breaking changes to the response contract.
 
 - First release: typed error classes, the OpenAPI-style JSON error contract, Express middleware, Pino structured logging, the `faultkit` CLI and agent skills.
 
-[Unreleased]: https://github.com/Sahil-coder-30/faultkit/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/Sahil-coder-30/faultkit/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/Sahil-coder-30/faultkit/compare/v1.2.1...v2.0.0
 [1.2.1]: https://github.com/Sahil-coder-30/faultkit/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/Sahil-coder-30/faultkit/releases/tag/v1.2.0
 [1.1.0]: https://www.npmjs.com/package/faultkit/v/1.1.0

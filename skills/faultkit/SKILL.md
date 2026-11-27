@@ -333,4 +333,4 @@ When you migrate a codebase to faultkit:
 - `"faultkit/logger"`: the logger exports on their own.
 - CLI: `npx faultkit info` prints the contract and exports. `npx faultkit init` installs this skill for Claude Code, Codex and Antigravity.
 
-This skill matches faultkit v1.2.1. Run `npx faultkit init --force` after upgrading to refresh it.
+This skill matches faultkit v2.0.0. Run `npx faultkit init --force` after upgrading to refresh it.

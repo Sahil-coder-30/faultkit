@@ -52,15 +52,15 @@ function run() {
   {
     const res1 = runCli("--version");
     assert(res1.status === 0, "--version exits with code 0");
-    assert(res1.stdout.trim().startsWith("v1."), "--version outputs version number");
+    assert(res1.stdout.trim() === `v${require("../package.json").version}`, "--version outputs version number");
 
     const res2 = runCli("version");
     assert(res2.status === 0, "version command exits with code 0");
-    assert(res2.stdout.trim().startsWith("v1."), "version command outputs version");
+    assert(res2.stdout.trim() === `v${require("../package.json").version}`, "version command outputs version");
 
     const resLegacy = runCli("--version", process.cwd(), LEGACY_CLI_PATH);
     assert(resLegacy.status === 0, "legacy faultguard CLI alias exits with 0");
-    assert(resLegacy.stdout.trim().startsWith("v1."), "legacy CLI outputs version");
+    assert(resLegacy.stdout.trim() === `v${require("../package.json").version}`, "legacy CLI outputs version");
   }
 
   // 2. Help flag
