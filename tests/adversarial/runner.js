@@ -3,7 +3,7 @@
  * ─────────────────────────────────────────────────────────────────────────────
  * MASTER RUNNER FOR ADVERSARIAL TEST SUITE
  * ─────────────────────────────────────────────────────────────────────────────
- * Executes all 12 adversarial suites:
+ * Executes all adversarial suites:
  * 1.  01_unknown_and_hostile_throws
  * 2.  02_database_and_mongoose_attacks
  * 3.  03_request_id_and_correlation
@@ -17,6 +17,14 @@
  * 11. 11_agent_skill_audit
  * 12. 13_fuzz_property_and_metamorphic
  * 13. 14_mutation_verification
+ * 14. 15_prototype_pollution_and_object_safety
+ * 15. 16_express_lifecycle_and_async_bypass
+ * 16. 17_with_faultkit_fetch_edge_cases
+ * 17. 18_logger_redaction_and_resilience
+ * 18. 19_third_party_sdk_and_orm_coercion
+ * 19. 20_dual_package_isolation_and_packaging
+ * 20. 21_cli_filesystem_and_tty_attacks
+ * 21. 22_concurrency_leak_and_latency_stress
  */
 
 "use strict";
@@ -34,6 +42,14 @@ const s10 = require("./10_cli_adversarial.test.js");
 const s11 = require("./11_agent_skill_audit.test.js");
 const s13 = require("./13_fuzz_property_and_metamorphic.test.js");
 const s14 = require("./14_mutation_verification.test.js");
+const s15 = require("./15_prototype_pollution_and_object_safety.test.js");
+const s16 = require("./16_express_lifecycle_and_async_bypass.test.js");
+const s17 = require("./17_with_faultkit_fetch_edge_cases.test.js");
+const s18 = require("./18_logger_redaction_and_resilience.test.js");
+const s19 = require("./19_third_party_sdk_and_orm_coercion.test.js");
+const s20 = require("./20_dual_package_isolation_and_packaging.test.js");
+const s21 = require("./21_cli_filesystem_and_tty_attacks.test.js");
+const s22 = require("./22_concurrency_leak_and_latency_stress.test.js");
 
 async function runAll() {
   console.log("============================================================");
@@ -58,6 +74,14 @@ async function runAll() {
     { name: "Suite 11: Agent Skill Audit", runner: s11.run },
     { name: "Suite 13: Fuzz & Metamorphic Properties", runner: s13.run },
     { name: "Suite 14: Mutation Verification", runner: s14.run },
+    { name: "Suite 15: Prototype Pollution & Sanitization DoS", runner: s15.run },
+    { name: "Suite 16: Express Lifecycle & Async Bypass", runner: s16.run },
+    { name: "Suite 17: withFaultkit Fetch / Edge Attacks", runner: s17.run },
+    { name: "Suite 18: Logger Redaction & Child Resilience", runner: s18.run },
+    { name: "Suite 19: SDK, ORM, Cross-Realm & Coercion", runner: s19.run },
+    { name: "Suite 20: Dual-Package Isolation & Packaging", runner: s20.run },
+    { name: "Suite 21: CLI Filesystem, Markers & TTY Attacks", runner: s21.run },
+    { name: "Suite 22: Concurrency Chaos, Leak & Latency", runner: s22.run },
   ];
 
   for (const suite of suites) {

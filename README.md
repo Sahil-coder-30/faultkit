@@ -388,7 +388,7 @@ When `NODE_ENV === "production"` (or `isProduction: true`):
 
 Other safeguards:
 
-- **Redaction.** `authorization`, `cookie`, `password`, `token`, `accessToken`, `refreshToken`, `secret`, `apiKey`, `creditCard` and common variants are redacted in logs, up to three levels deep. See `DEFAULT_REDACT_KEYS`.
+- **Redaction.** `authorization`, `cookie`, `set-cookie`, `x-api-key`, `password`, `token`, `accessToken`, `refreshToken`, `secret`, `clientSecret`, `apiKey`, `privateKey`, `creditCard` and common case variants are redacted in logs, up to five levels deep and inside arrays. See `DEFAULT_REDACT_KEYS`.
 - **Request IDs are validated.** Client-supplied IDs longer than 256 characters, or containing spaces, quotes, angle brackets or control characters (CRLF), are dropped. Numeric IDs, such as `pino-http`'s default `req.id`, become strings.
 - **Query strings are not logged.** The Express handler logs the request path only, since query strings often carry tokens.
 - **Never put secrets in `details`** of operational errors. Those details are sent to the client.

@@ -326,7 +326,7 @@ async function run() {
     }
     assert(!threw, "JSON.stringify(AppError) with BigInt details does not throw");
     assert(new fk.NotFoundError().toJSON({ requestId: "req-1" }).requestId === "req-1", "toJSON({ requestId }) works");
-    assert(new fk.NotFoundError().toJSON("req-2").requestId === "req-2", "toJSON(string) still works");
+    assert(new fk.NotFoundError().toJSON("err").requestId === undefined, "toJSON(string) ignores JSON.stringify's key");
 
     let nullThrew = false;
     try {

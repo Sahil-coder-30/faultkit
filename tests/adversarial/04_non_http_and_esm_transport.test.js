@@ -116,7 +116,7 @@ async function run() {
     const reqId = "req-invariance-1";
 
     const nonHttpEnvelope = toErrorResponse(sampleError, { requestId: reqId });
-    const directJson = sampleError.toJSON(reqId);
+    const directJson = sampleError.toJSON({ requestId: reqId });
 
     assert(
       JSON.stringify(nonHttpEnvelope) === JSON.stringify(directJson),

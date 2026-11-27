@@ -132,16 +132,13 @@ export abstract class AppError extends Error {
    * This is a raw serializer: it does NOT apply production masking. Use
    * `toErrorResponse(err)` or `toHttpResponse(err)` when sending errors to clients.
    *
-   * @param requestIdOrOptions - A request ID string, or `{ requestId }`.
-   *   Note: `JSON.stringify` passes the property key as the first argument, so
-   *   prefer the object form when calling this directly.
+   * @param options - `{ requestId }`. A string argument is ignored: `JSON.stringify`
+   *   passes the property key (`"err"`, `"0"`) there, which is not a request ID.
    */
-  public toJSON(requestIdOrOptions?: string | AppErrorJSONOptions): ErrorResponse {
-    const rawId =
-      requestIdOrOptions !== null && typeof requestIdOrOptions === "object"
-        ? requestIdOrOptions.requestId
-        : requestIdOrOptions;
-    const requestId = normalizeRequestId(rawId);
+  public toJSON(options?: AppErrorJSONOptions | string): ErrorResponse {
+    const requestId = normalizeRequestId(
+      options !== null && typeof options === "object" ? options.requestId : undefined
+    );
 
     return {
       success: false as const,

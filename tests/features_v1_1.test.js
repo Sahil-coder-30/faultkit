@@ -315,7 +315,7 @@ async function run() {
     const aiErr = new ContextWindowExceededError(8192, 4096);
     assert(aiErr.statusCode === 400, "ContextWindowExceededError status is 400");
     assert(aiErr.errorCode === "CONTEXT_WINDOW_EXCEEDED", "errorCode is CONTEXT_WINDOW_EXCEEDED");
-    const aiJson = aiErr.toJSON("ai-req-42");
+    const aiJson = aiErr.toJSON({ requestId: "ai-req-42" });
     assert(aiJson.error.code === "CONTEXT_WINDOW_EXCEEDED", "toJSON preserves AI error code");
     assert(aiJson.error.requestId === "ai-req-42", "toJSON attaches requestId");
 

@@ -15,9 +15,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `--target codex` and `--target antigravity` write `.agents/skills/faultkit/SKILL.md`, the folder both agents read.
 - `npx faultkit init --target claude` installs the skill as a Claude Code skill in `.claude/skills/faultkit/SKILL.md`. Auto-detect does this when a `.claude/` folder exists, and `--target all` includes it.
 
+### Fixed
+
+Found by new adversarial suites 15 to 22 (550 checks).
+
+- Postgres mapping crashed on codes like `"toString"`: the lookup used `in`, which matches inherited keys.
+- Zod, Joi and Mongoose errors on fields named `__proto__`, `toString` or `constructor` became 500s, or replaced the details object's prototype. Field maps now use own properties only.
+- `sanitizeDetails` could change the output's prototype through a `__proto__` key. Arrays are capped at 1000 items, and Buffers and typed arrays become `"[Binary: N bytes]"`, so one large value cannot blow up memory.
+- A branded `AppError` from another copy with throwing getters could crash `toHttpResponse` and the Express handler. Its fields are now read once through the foreign-error path.
+- Error status falls back to `status` when `statusCode` is not a valid HTTP error status.
+- SDK errors from another realm (`vm`, iframes) are now treated as untrusted too.
+- `asyncHandler` turned a thrown `null`, `false`, `0`, `""`, `"route"` or `"router"` into "no error" or a route skip. They now reach the error handler as 500.
+- An async `onError` hook that rejects no longer causes an `unhandledRejection` (Express handler and `withFaultkit`).
+- `withFaultkit` accepts `null` options and still logs when `req` is missing or hostile.
+- Logger: redaction now covers `set-cookie`, `x-api-key`, `clientSecret`, `privateKey`, capitalized variants and deeper nesting (Axios `err.config.headers`). Error `details` are sanitized, so a throwing getter or BigInt no longer drops the whole log line. Frozen errors keep their `cause`. A child logger keeps its valid bindings when one binding throws.
+- CLI: refuses to write through a symlink, supports repeated `--target` flags, and falls back to auto-detect when the terminal has no raw mode.
+
 ### Changed
 
 - **Security:** a third-party `Error` with a 4xx `status` is trusted only when it is meant for the client: `expose: true` (http-errors, body-parser, Koa), Fastify `FST_*` codes, Hono `HTTPException`, or a plain object. Other errors, such as an OpenAI or Gemini SDK error with the provider's 400 or 401, now become a non-operational 502 `BAD_GATEWAY`. Before, the provider's status and raw message (which can include part of an API key) reached the client, and a provider 401 looked like the user's session had ended.
+- **Breaking:** `AppError#toJSON` no longer accepts a request ID string. `JSON.stringify` passes the property key there, so `JSON.stringify({ err })` used to add `requestId: "err"`. Use `toJSON({ requestId })`.
 - Default masked 5xx message is now "An unexpected error occurred. Please try again later." The old text claimed the team was notified, which faultkit does not do.
 - Rewrote the agent skill (`skills/faultkit/SKILL.md`). Every signature, option and mapping is checked against the source. New: the full Express options table (`onError`, `generateRequestId`, `logger: false` and more), recipes for Fastify, Hono, Next.js, Lambda and Socket.io, the third-party error mapping table with `details` shapes, the logger options, a production masking table, testing and refactoring guides. Removed a link to an example that does not exist and the claim that `RateLimitError` sets `Retry-After`.
 - Removed the outdated `faultguard` agent skill. It told agents to send `err.toJSON()` to clients, which the `faultkit` skill forbids. The `faultguard` CLI alias still works.

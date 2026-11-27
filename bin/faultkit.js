@@ -134,6 +134,18 @@ function writeFileSafely(targetPath, content, options) {
   const { force, dryRun } = options;
   const relPath = path.relative(process.cwd(), targetPath);
 
+  // existsSync follows links, so a dangling symlink would be written through.
+  let isLink = false;
+  try {
+    isLink = fs.lstatSync(targetPath).isSymbolicLink();
+  } catch {
+    /* does not exist */
+  }
+  if (isLink) {
+    console.error(`  ❌ [Error]     ${relPath} is a symlink; remove it and retry`);
+    return { status: "error", path: relPath };
+  }
+
   if (fs.existsSync(targetPath)) {
     if (!fs.statSync(targetPath).isFile()) {
       console.error(`  ❌ [Error]     ${relPath} exists but is not a file; remove it and retry`);
@@ -308,7 +320,7 @@ function promptAgents(choices, cwd) {
 }
 
 function runInit(args) {
-  let target = "auto";
+  const requested = [];
   let force = false;
   let dryRun = false;
   let yes = false;
@@ -316,13 +328,13 @@ function runInit(args) {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg.startsWith("--target=")) {
-      target = arg.slice("--target=".length).toLowerCase();
+      requested.push(arg.slice("--target=".length).toLowerCase());
     } else if (arg === "--target") {
       if (!args[i + 1] || args[i + 1].startsWith("-")) {
         console.error("Error: --target requires a value.");
         return 1;
       }
-      target = args[++i].toLowerCase();
+      requested.push(args[++i].toLowerCase());
     } else if (arg === "-f" || arg === "--force") {
       force = true;
     } else if (arg === "--dry-run") {
@@ -339,14 +351,23 @@ function runInit(args) {
   }
 
   const validTargets = new Set(["auto", "all", "agents", "antigravity", "codex", "claude", "cursor", "copilot", "claude-md"]);
-  if (!validTargets.has(target)) {
-    console.error(`Error: Invalid target '${target}'. Allowed values: claude, codex, antigravity, agents, cursor, copilot, claude-md, all, auto.`);
-    return 1;
+  for (const t of requested) {
+    if (!validTargets.has(t)) {
+      console.error(`Error: Invalid target '${t}'. Allowed values: claude, codex, antigravity, agents, cursor, copilot, claude-md, all, auto.`);
+      return 1;
+    }
   }
+  if (requested.length === 0) requested.push("auto");
 
   const cwd = process.cwd();
   const options = { force, dryRun };
-  const interactive = target === "auto" && !yes && process.stdin.isTTY && process.stdout.isTTY;
+  const interactive =
+    requested.length === 1 &&
+    requested[0] === "auto" &&
+    !yes &&
+    process.stdin.isTTY &&
+    process.stdout.isTTY &&
+    typeof process.stdin.setRawMode === "function";
 
   if (interactive) {
     return promptAgents(AGENT_CHOICES, cwd).then((picked) => {
@@ -359,6 +380,12 @@ function runInit(args) {
   }
 
   const targets = new Set();
+  for (const target of requested) addTargets(targets, target, cwd);
+  return installTargets(targets, cwd, options);
+}
+
+/** Expands one --target value (including "all" and "auto") into concrete targets. */
+function addTargets(targets, target, cwd) {
   if (target === "all") {
     targets.add("agents");
     targets.add("claude");
@@ -382,8 +409,6 @@ function runInit(args) {
   } else {
     targets.add(target);
   }
-
-  return installTargets(targets, cwd, options);
 }
 
 function installTargets(targets, cwd, options) {

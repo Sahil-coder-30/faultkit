@@ -8,6 +8,17 @@
  */
 
 const MAX_DEPTH = 20;
+/** Longest array kept in details. Larger (or sparse) arrays are cut, so one bad value cannot eat memory. */
+const MAX_ARRAY_ITEMS = 1000;
+
+/**
+ * Sets an own, enumerable property. Unlike `obj[key] = value`, a `"__proto__"`
+ * key becomes plain data instead of replacing the prototype, and keys such as
+ * `"toString"` do not collide with inherited methods.
+ */
+export function setOwn(obj: object, key: string, value: unknown): void {
+  Object.defineProperty(obj, key, { value, enumerable: true, writable: true, configurable: true });
+}
 
 /**
  * Converts any value into a JSON-safe structure.
@@ -23,6 +34,8 @@ const MAX_DEPTH = 20;
  *  - Functions, symbols and `undefined` follow `JSON.stringify` rules
  *    (dropped from objects, `null` inside arrays).
  *  - Nesting deeper than 20 levels becomes `"[Max Depth Exceeded]"`.
+ *  - Arrays keep their first 1000 items, then a `"[N more items]"` marker.
+ *  - Buffers and typed arrays become `"[Binary: N bytes]"`.
  *
  * `null` or `undefined` at the top level returns `null`.
  */
@@ -67,6 +80,9 @@ function sanitizeValue(value: unknown, ancestors: Set<object>, depth: number): u
       };
     }
 
+    // Buffers and typed arrays: their JSON form is one entry per byte.
+    if (ArrayBuffer.isView(obj)) return `[Binary: ${obj.byteLength} bytes]`;
+
     // Values that define their own JSON form (Date, Buffer, Decimal, ObjectId, ...).
     const toJSON = readProp(obj, "toJSON");
     if (typeof toJSON === "function") {
@@ -82,10 +98,12 @@ function sanitizeValue(value: unknown, ancestors: Set<object>, depth: number): u
 
     if (Array.isArray(obj)) {
       const out: unknown[] = [];
-      for (let i = 0; i < obj.length; i++) {
+      const limit = Math.min(obj.length, MAX_ARRAY_ITEMS);
+      for (let i = 0; i < limit; i++) {
         const item = sanitizeValue(readProp(obj, i), ancestors, depth + 1);
         out.push(item === undefined ? null : item);
       }
+      if (obj.length > limit) out.push(`[${obj.length - limit} more items]`);
       return out;
     }
 
@@ -93,7 +111,7 @@ function sanitizeValue(value: unknown, ancestors: Set<object>, depth: number): u
       const out: Record<string, unknown> = {};
       for (const [k, v] of obj) {
         const item = sanitizeValue(v, ancestors, depth + 1);
-        if (item !== undefined) out[safeString(k, "[key]")] = item;
+        if (item !== undefined) setOwn(out, safeString(k, "[key]"), item);
       }
       return out;
     }
@@ -110,7 +128,7 @@ function sanitizeValue(value: unknown, ancestors: Set<object>, depth: number): u
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(obj)) {
       const item = sanitizeValue(readProp(obj, key), ancestors, depth + 1);
-      if (item !== undefined) out[key] = item;
+      if (item !== undefined) setOwn(out, key, item);
     }
     return out;
   } catch {

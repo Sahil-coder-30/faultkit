@@ -308,7 +308,8 @@ export function createExpressErrorHandler(options?: ErrorHandlerOptions | null):
 
     if (typeof onError === "function") {
       try {
-        onError(appError, req, err);
+        // An async hook's rejection must not become an unhandledRejection.
+        Promise.resolve(onError(appError, req, err)).catch(() => undefined);
       } catch {
         /* reporting hooks must never break the response */
       }
@@ -396,15 +397,17 @@ export function asyncHandler<Req extends Request = Request, Res extends Response
   fn: (req: Req, res: Res, next: NextFunction) => unknown
 ): (req: Req, res: Res, next: NextFunction) => void {
   return function asyncRoute(req: Req, res: Res, next: NextFunction): void {
+    // next(falsy) means "no error" and next("route" | "router") skips routes,
+    // so a thrown value like that would bypass the error handler.
+    const fail = (err: unknown): void =>
+      next(err && err !== "route" && err !== "router" ? err : new Error(`Route handler threw ${String(err)}`));
     try {
       const result = fn(req, res, next);
       if (result && typeof (result as PromiseLike<unknown>).then === "function") {
-        (result as PromiseLike<unknown>).then(undefined, (err: unknown) =>
-          next(err === undefined || err === null ? new Error("Async route rejected without a reason") : err)
-        );
+        (result as PromiseLike<unknown>).then(undefined, fail);
       }
     } catch (err) {
-      next(err);
+      fail(err);
     }
   };
 }

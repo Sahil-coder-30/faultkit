@@ -18,6 +18,7 @@ import pino, {
 } from "pino";
 import { hostname } from "node:os";
 import { AppError } from "./AppError.js";
+import { sanitizeDetails } from "./sanitize.js";
 
 export type Logger = PinoLogger;
 export type LogLevel = LevelWithSilentOrString;
@@ -72,76 +73,29 @@ export type FaultGuardLoggerOptions = FaultKitLoggerOptions;
 /**
  * Default list of sensitive keys automatically redacted from all JSON output.
  */
-export const DEFAULT_REDACT_KEYS = [
-  "req.headers.authorization",
-  "req.headers.Authorization",
-  "req.headers.cookie",
-  "headers.authorization",
-  "headers.Authorization",
-  "headers.cookie",
-  "authorization",
-  "Authorization",
-  "cookie",
-  "Cookie",
-  "password",
-  "Password",
-  "PASSWORD",
-  "token",
-  "Token",
-  "TOKEN",
-  "accessToken",
-  "access_token",
-  "refreshToken",
-  "refresh_token",
-  "secret",
-  "Secret",
-  "apiKey",
-  "api_key",
-  "creditCard",
-  "*.password",
-  "*.Password",
-  "*.PASSWORD",
-  "*.token",
-  "*.accessToken",
-  "*.access_token",
-  "*.refreshToken",
-  "*.refresh_token",
-  "*.secret",
-  "*.apiKey",
-  "*.api_key",
-  "*.creditCard",
-  "*.authorization",
-  "*.Authorization",
-  "*.cookie",
-  "*[*].password",
-  "*[*].Password",
-  "*[*].PASSWORD",
-  "*[*].token",
-  "*[*].accessToken",
-  "*[*].access_token",
-  "*[*].refreshToken",
-  "*[*].refresh_token",
-  "*[*].secret",
-  "*[*].apiKey",
-  "*[*].api_key",
-  "*[*].creditCard",
-  "*[*].authorization",
-  "*[*].Authorization",
-  "*.*.password",
-  "*.*.Password",
-  "*.*.PASSWORD",
-  "*.*.token",
-  "*.*.accessToken",
-  "*.*.access_token",
-  "*.*.refreshToken",
-  "*.*.refresh_token",
-  "*.*.secret",
-  "*.*.apiKey",
-  "*.*.api_key",
-  "*.*.creditCard",
-  "*.*.authorization",
-  "*.*.Authorization",
+const SECRET_KEYS = [
+  "authorization", "Authorization",
+  "cookie", "Cookie", "set-cookie", "Set-Cookie",
+  "x-api-key", "X-Api-Key",
+  "password", "Password", "PASSWORD", "passwd",
+  "token", "Token", "TOKEN",
+  "accessToken", "access_token", "refreshToken", "refresh_token", "idToken", "id_token",
+  "secret", "Secret", "SECRET", "clientSecret", "client_secret",
+  "apiKey", "ApiKey", "APIKey", "api_key", "API_KEY",
+  "privateKey", "private_key",
+  "creditCard", "credit_card",
 ];
+
+/** Where secrets are looked for: top level, up to 4 levels deep, and inside arrays. */
+const REDACT_PREFIXES = ["", "*.", "*[*].", "*.*.", "*.*.*.", "*.*.*.*."];
+
+export const DEFAULT_REDACT_KEYS: string[] = REDACT_PREFIXES.flatMap((prefix) =>
+  SECRET_KEYS.flatMap((key) => {
+    if (/^\w+$/.test(key)) return [prefix + key];
+    // Keys with "-" need bracket syntax, which cannot start a path.
+    return prefix ? [`${prefix.slice(0, -1)}["${key}"]`] : [];
+  })
+);
 
 const STANDARD_LEVELS = new Set(["fatal", "error", "warn", "info", "debug", "trace", "silent"]);
 
@@ -210,10 +164,12 @@ export function createAppErrorSerializer(
       const name = safeRead(err, "name");
       const message = safeRead(err, "message");
       const stack = safeRead(err, "stack");
+      const cause = safeRead(err, "cause");
       base = {
         type: typeof name === "string" ? name : "Error",
         message: typeof message === "string" ? message : "[Unreadable Message]",
         ...(typeof stack === "string" ? { stack } : {}),
+        ...(cause !== undefined ? { cause: sanitizeDetails(cause) } : {}),
       };
     }
 
@@ -228,7 +184,8 @@ export function createAppErrorSerializer(
       ...(typeof statusCode === "number" ? { statusCode } : {}),
       ...(typeof errorCode === "string" ? { errorCode } : {}),
       ...(typeof isOperational === "boolean" ? { isOperational } : {}),
-      ...(details !== undefined && details !== null ? { details } : {}),
+      // Sanitized so a throwing getter or BigInt cannot break the whole log line.
+      ...(details !== undefined && details !== null ? { details: sanitizeDetails(details) } : {}),
       isAppError: isApp,
     };
     if (!includeStack) delete out.stack;
@@ -381,8 +338,7 @@ function wrapSafeChild(instance: Logger): Logger {
             /* hostile proxy */
           }
           for (const k of keys) {
-            const v = safeRead(a, k);
-            clean[k] = typeof v === "bigint" ? v.toString() : v;
+            clean[k] = sanitizeDetails(safeRead(a, k));
           }
           return clean;
         });

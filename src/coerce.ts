@@ -19,6 +19,8 @@ import {
   BadGatewayError,
 } from "./errors.js";
 import { ErrorCode, type ErrorCoercer, type ErrorCodeValue } from "./types.js";
+import { setOwn } from "./sanitize.js";
+import { types } from "node:util";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Status code helpers
@@ -137,6 +139,21 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
 
 let warnedAsyncCoercer = false;
 
+/** `String(value)` that survives symbols, null-prototype objects and throwing `toString`. */
+function safeString(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return "?";
+  }
+}
+
+/** Appends a message to `map[key]`, safe for keys like `"__proto__"` or `"toString"`. */
+function pushOwn(map: Record<string, string[]>, key: string, message: string): void {
+  if (Object.prototype.hasOwnProperty.call(map, key)) map[key].push(message);
+  else setOwn(map, key, [message]);
+}
+
 /** Builds a `{ field: [messages] }` map from `{ path, message }` issue lists (Zod, Joi). */
 function issuesToFieldErrors(issues: unknown[]): Record<string, string[]> {
   const fieldErrors: Record<string, string[]> = {};
@@ -144,13 +161,13 @@ function issuesToFieldErrors(issues: unknown[]): Record<string, string[]> {
     if (!issue || typeof issue !== "object") continue;
     const rawPath = get(issue, "path");
     const field = Array.isArray(rawPath)
-      ? rawPath.map((p) => String(p)).join(".")
+      ? rawPath.map(safeString).join(".")
       : typeof rawPath === "string"
         ? rawPath
         : "";
     const key = field.length > 0 ? field : "_root";
     const message = nonEmptyString(get(issue, "message")) ?? "Invalid value";
-    (fieldErrors[key] ??= []).push(message);
+    pushOwn(fieldErrors, key, message);
   }
   return fieldErrors;
 }
@@ -210,7 +227,9 @@ function coerce(input: unknown, customCoercer?: ErrorCoercer): AppError {
 
   // ── 1. Already an AppError (from any copy of faultkit) ─────────────────────
   if (err instanceof AppError) {
-    return normalizeAppError(err);
+    // A branded object from another copy (or a hostile one) may have getters:
+    // read each field once through the foreign-AppError path instead.
+    return isOwnAppError(err) ? normalizeAppError(err) : coerceObject(err);
   }
 
   // ── 2. Objects and Errors ──────────────────────────────────────────────────
@@ -221,6 +240,14 @@ function coerce(input: unknown, customCoercer?: ErrorCoercer): AppError {
   // ── 3. Primitive thrown values (strings, numbers, booleans, null, ...) ────
   const message = typeof err === "string" && err.trim().length > 0 ? err : "An unknown error occurred.";
   return new InternalServerError(message);
+}
+
+function isOwnAppError(err: object): boolean {
+  try {
+    return Object.prototype.isPrototypeOf.call(AppError.prototype, err);
+  } catch {
+    return false;
+  }
 }
 
 /** Makes sure an AppError has a usable HTTP error status. */
@@ -250,7 +277,7 @@ function coerceObject(obj: object): AppError {
   const name = get(obj, "name");
   const code = get(obj, "code");
   const message = nonEmptyString(get(obj, "message"));
-  const status = toErrorStatus(get(obj, "statusCode") ?? get(obj, "status"));
+  const status = toErrorStatus(get(obj, "statusCode")) ?? toErrorStatus(get(obj, "status"));
 
   // ── 2a. AppError-shaped object from an older / foreign copy of faultkit ───
   const foreignCode = nonEmptyString(get(obj, "errorCode"));
@@ -296,9 +323,9 @@ function coerceObject(obj: object): AppError {
       for (const field of Object.keys(rawErrors)) {
         const val = get(rawErrors, field);
         if (val && typeof val === "object") {
-          fieldErrors[field] = [nonEmptyString(get(val, "message")) ?? `Validation failed on '${field}'`];
+          setOwn(fieldErrors, field, [nonEmptyString(get(val, "message")) ?? `Validation failed on '${field}'`]);
         } else {
-          fieldErrors[field] = [String(val)];
+          setOwn(fieldErrors, field, [safeString(val)]);
         }
       }
       return adoptOrigin(new ValidationError(fieldErrors, message ?? "Validation failed"), obj);
@@ -348,7 +375,7 @@ function coerceObject(obj: object): AppError {
   }
 
   // ── 2j. Postgres / Supabase (pg SQLSTATE, PostgREST) ──────────────────────
-  if (typeof code === "string" && code in PG_ERRORS && isPostgresError(obj, name)) {
+  if (typeof code === "string" && Object.prototype.hasOwnProperty.call(PG_ERRORS, code) && isPostgresError(obj, name)) {
     return adoptOrigin(PG_ERRORS[code](), obj);
   }
 
@@ -390,7 +417,7 @@ function coerceObject(obj: object): AppError {
 function coercePrisma(code: string, meta: unknown): AppError | undefined {
   const target = get(meta, "target");
   const fields = Array.isArray(target)
-    ? target.map((t) => String(t))
+    ? target.map(safeString)
     : typeof target === "string"
       ? [target]
       : [];
@@ -451,7 +478,8 @@ function isTrustedStatus(obj: object, name: unknown, code: unknown): boolean {
   if (typeof expose === "boolean") return true;
   if (name === "HTTPException") return true;
   if (typeof code === "string" && code.startsWith("FST_")) return true;
-  return !(obj instanceof Error);
+  // isNativeError also catches errors from another realm (vm, iframes).
+  return !(obj instanceof Error || types.isNativeError(obj));
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {

@@ -29,16 +29,18 @@ export interface WithFaultkitOptions extends Omit<FormatErrorOptions, "requestId
  */
 export function withFaultkit<Args extends unknown[]>(
   handler: (req: Request, ...args: Args) => Response | Promise<Response>,
-  options: WithFaultkitOptions = {}
+  options?: WithFaultkitOptions | null
 ): (req: Request, ...args: Args) => Promise<Response> {
-  const { logger = defaultLogger, onError, ...formatOptions } = options;
+  const { logger = defaultLogger, onError, ...formatOptions } = options ?? {};
 
   return async function faultkitHandler(req: Request, ...args: Args): Promise<Response> {
     try {
       return await handler(req, ...args);
     } catch (err) {
       let requestId: string | undefined;
+      let method: unknown;
       try {
+        method = req.method;
         requestId =
           normalizeRequestId(req.headers.get("x-request-id")) ??
           normalizeRequestId(req.headers.get("x-correlation-id"));
@@ -52,7 +54,7 @@ export function withFaultkit<Args extends unknown[]>(
       try {
         if (logger) {
           logger[statusCode >= 500 || !error.isOperational ? "error" : "warn"](
-            { err: error, statusCode, requestId, method: req.method },
+            { err: error, statusCode, requestId, method },
             `[AppError] ${error.name}: ${error.message}`
           );
         }
@@ -60,7 +62,8 @@ export function withFaultkit<Args extends unknown[]>(
         /* logging must never break the response */
       }
       try {
-        onError?.(error, req, err);
+        // An async hook's rejection must not become an unhandledRejection.
+        if (onError) Promise.resolve(onError(error, req, err)).catch(() => undefined);
       } catch {
         /* reporting hooks must never break the response */
       }
