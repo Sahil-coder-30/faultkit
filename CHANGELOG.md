@@ -8,13 +8,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- `withFaultkit(handler, options?)` for fetch-style handlers (Next.js App Router, Bun, Workers). Catches throws, logs them, handles the request ID and returns the JSON contract.
+- Postgres and Supabase mapping: `22P02` → 400, `23505` and `23503` → 409, `PGRST116` → 404. Raw database messages are not sent to the client.
+- A `SyntaxError` from `JSON.parse` (for example `await req.json()` on a broken body) now maps to 400 `BAD_REQUEST` instead of 500.
 - `npx faultkit init` shows an arrow-key menu to pick your coding agents (Claude Code, Codex, Antigravity), with detected agents ticked. No new dependencies. CI and `--yes` keep the auto-detect behavior.
 - `--target codex` and `--target antigravity` write `.agents/skills/faultkit/SKILL.md`, the folder both agents read.
 - `npx faultkit init --target claude` installs the skill as a Claude Code skill in `.claude/skills/faultkit/SKILL.md`. Auto-detect does this when a `.claude/` folder exists, and `--target all` includes it.
 
 ### Changed
 
+- **Security:** a third-party `Error` with a 4xx `status` is trusted only when it is meant for the client: `expose: true` (http-errors, body-parser, Koa), Fastify `FST_*` codes, Hono `HTTPException`, or a plain object. Other errors, such as an OpenAI or Gemini SDK error with the provider's 400 or 401, now become a non-operational 502 `BAD_GATEWAY`. Before, the provider's status and raw message (which can include part of an API key) reached the client, and a provider 401 looked like the user's session had ended.
+- Default masked 5xx message is now "An unexpected error occurred. Please try again later." The old text claimed the team was notified, which faultkit does not do.
 - Rewrote the agent skill (`skills/faultkit/SKILL.md`). Every signature, option and mapping is checked against the source. New: the full Express options table (`onError`, `generateRequestId`, `logger: false` and more), recipes for Fastify, Hono, Next.js, Lambda and Socket.io, the third-party error mapping table with `details` shapes, the logger options, a production masking table, testing and refactoring guides. Removed a link to an example that does not exist and the claim that `RateLimitError` sets `Retry-After`.
+- Removed the outdated `faultguard` agent skill. It told agents to send `err.toJSON()` to clients, which the `faultkit` skill forbids. The `faultguard` CLI alias still works.
 - **CLI:** the old `--target claude` behavior (a faultkit block in `CLAUDE.md`) is now `--target claude-md`. `--target all` no longer writes to `CLAUDE.md`.
 
 - README: full guide to installing the agent skill with `npx faultkit init` (targets, files written, options, updating after an upgrade, manual install).

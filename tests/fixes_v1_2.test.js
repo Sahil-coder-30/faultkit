@@ -260,7 +260,7 @@ async function run() {
       [507, "INTERNAL_SERVER_ERROR"],
     ];
     for (const [status, code] of cases) {
-      const e = Object.assign(new Error("lib"), { status });
+      const e = Object.assign(new Error("lib"), { status, expose: status < 500 });
       assert(fk.coerceToAppError(e).errorCode === code, `status ${status} → ${code}`);
     }
     assert(fk.coerceToAppError({ statusCode: "404", message: "x" }).statusCode === 404, "Numeric string status accepted");
@@ -528,6 +528,48 @@ async function run() {
     assert(asyncRes.status === 409 && asyncRes.body.error.code === "CONFLICT", "asyncHandler forwards rejections");
     const emptyRes = await hit(app, "/async-empty");
     assert(emptyRes.status === 500, "asyncHandler turns an empty rejection into a 500 instead of hanging");
+  }
+
+  // ── 1.3 review fixes ──────────────────────────────────────────────────────
+  console.log("\n📋 [1.3] Untrusted statuses, JSON bodies, Postgres, withFaultkit");
+  {
+    // SDK error (OpenAI, Gemini, ...) carrying the upstream's 4xx: never forwarded
+    const sdk = Object.assign(new Error("API key not valid. key=AIzaSECRET"), { status: 401, name: "AuthenticationError" });
+    const sdkRes = fk.toHttpResponse(sdk, { isProduction: true });
+    assert(sdkRes.statusCode === 502 && sdkRes.body.error.code === "BAD_GATEWAY", "SDK 401 → 502 BAD_GATEWAY");
+    assert(!JSON.stringify(sdkRes.body).includes("AIza"), "SDK message masked in production");
+    assert(fk.coerceToAppError(Object.assign(new Error("x"), { statusCode: 400, code: "FST_ERR_CTP_INVALID_MEDIA_TYPE" })).statusCode === 400, "Fastify FST_* status trusted");
+    assert(fk.coerceToAppError(Object.assign(new Error("x"), { status: 404, name: "HTTPException" })).statusCode === 404, "Hono HTTPException trusted");
+    assert(fk.coerceToAppError({ status: 404, message: "x" }).statusCode === 404, "Plain object status trusted");
+    assert(fk.coerceToAppError(Object.assign(new Error("x"), { status: 503 })).statusCode === 503, "5xx status kept");
+
+    let jsonErr;
+    try { JSON.parse("{bad"); } catch (e) { jsonErr = e; }
+    const jsonRes = fk.toHttpResponse(jsonErr);
+    assert(jsonRes.statusCode === 400 && jsonRes.body.error.code === "BAD_REQUEST", "JSON SyntaxError → 400");
+    assert(fk.coerceToAppError(new SyntaxError("Unexpected token")).statusCode === 500, "Non-JSON SyntaxError stays 500");
+
+    const pg = (code, extra) => Object.assign(new Error("raw pg message with secret value"), { code, severity: "ERROR", ...extra });
+    assert(fk.coerceToAppError(pg("22P02")).statusCode === 400, "pg 22P02 → 400");
+    assert(fk.coerceToAppError(pg("23505")).statusCode === 409, "pg 23505 → 409");
+    assert(fk.coerceToAppError(pg("23503")).statusCode === 409, "pg 23503 → 409");
+    assert(!fk.coerceToAppError(pg("23505")).message.includes("secret"), "pg raw message not exposed");
+    const postgrest = { code: "PGRST116", message: "JSON object requested, multiple (or no) rows returned", details: null, hint: null };
+    assert(fk.coerceToAppError(postgrest).statusCode === 404, "Supabase PGRST116 → 404");
+    assert(fk.coerceToAppError(Object.assign(new Error("x"), { code: "23505" })).statusCode === 500, "Bare '23505' code without pg shape stays 500");
+
+    const logged = [];
+    const log = { warn: (o) => logged.push(o), error: (o) => logged.push(o) };
+    const ok = fk.withFaultkit(async () => new Response("hi"), { logger: log });
+    assert((await (await ok(new Request("http://x/"))).text()) === "hi", "withFaultkit passes success through");
+    const bad = fk.withFaultkit(async () => { throw new fk.NotFoundError("nope"); }, { logger: log });
+    const r1 = await bad(new Request("http://x/", { headers: { "x-request-id": "abc-123" } }));
+    const b1 = await r1.json();
+    assert(r1.status === 404 && b1.error.code === "NOT_FOUND" && b1.requestId === "abc-123", "withFaultkit maps throw and keeps request ID");
+    assert(r1.headers.get("x-request-id") === "abc-123", "withFaultkit sets x-request-id header");
+    const r2 = await bad(new Request("http://x/", { headers: { "x-request-id": "<script>" } }));
+    assert(/^[0-9a-f-]{36}$/.test(r2.headers.get("x-request-id")), "Hostile request ID replaced with a UUID");
+    assert(logged.length === 2, "withFaultkit logs each error");
   }
 
   console.log("\n────────────────────────────────────────────────────────────");

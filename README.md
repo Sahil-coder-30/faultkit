@@ -209,7 +209,7 @@ app.use(createExpressErrorHandler({
 | `logger` | built-in Pino logger | Any logger with `warn` and `error` (Pino, Bunyan, Winston, `console`). `false` disables logging. |
 | `loggerStyle` | `"auto"` | `"object-first"` (Pino, Bunyan) or `"message-first"` (Winston, `console`). Auto-detected. |
 | `isProduction` | `NODE_ENV === "production"` | Mask non-operational messages and details. Checked per request. |
-| `genericServerErrorMessage` | `"An unexpected error occurred. Our team has been notified."` | Message sent for masked errors. |
+| `genericServerErrorMessage` | `"An unexpected error occurred. Please try again later."` | Message sent for masked errors. |
 | `includeStackInLog` | `NODE_ENV !== "production"` | Include stack traces in logs. Never sent to clients. |
 | `errorCoercer` | none | Synchronous `(err) => AppError \| unknown` hook for your own library errors. Runs first. |
 | `includeRequestId` | `true` | Read a correlation ID and add it to logs, the response body and the response header. |
@@ -243,7 +243,19 @@ fastify.setErrorHandler((error, request, reply) => {
 });
 ```
 
-**AWS Lambda, Hono, Next.js route handlers**
+**Next.js route handlers and other fetch-style handlers**
+
+```ts
+import { withFaultkit } from "faultkit";
+
+export const GET = withFaultkit(async (req: Request) => {
+  return Response.json({ success: true, data: await loadData() });
+});
+```
+
+`withFaultkit` catches any throw, logs it with the built-in logger, and returns the JSON contract. It reads `x-request-id` (or `x-correlation-id`), generates one when missing, and sets the `x-request-id` response header. Options: `isProduction`, `genericServerErrorMessage`, `errorCoercer`, `logger` (or `false`), `onError`.
+
+**AWS Lambda and Hono**
 
 ```ts
 import { toHttpResponse } from "faultkit";
@@ -298,7 +310,13 @@ Anything thrown is normalized into an `AppError`, so you rarely need try/catch j
 | Prisma `P2025` | 404 `NOT_FOUND` |
 | Prisma `P2000` | 400 `BAD_REQUEST` |
 | `ZodError`, Joi `ValidationError` | 400 `VALIDATION_ERROR`, details `{ field: [messages] }` |
-| Errors with `status` or `statusCode` (`http-errors`, `body-parser`) | Same status with a mapped code, e.g. `PAYLOAD_TOO_LARGE`, `METHOD_NOT_ALLOWED` |
+| Postgres `22P02` (invalid input, e.g. bad uuid) | 400 `BAD_REQUEST` |
+| Postgres `23505`, `23503` | 409 `CONFLICT` |
+| Supabase `PGRST116` | 404 `NOT_FOUND` |
+| `SyntaxError` from `JSON.parse` or `req.json()` | 400 `BAD_REQUEST` |
+| 4xx errors meant for the client: `expose: true` (`http-errors`, `body-parser`, Koa), Fastify `FST_*`, Hono `HTTPException`, plain objects | Same status with a mapped code, e.g. `PAYLOAD_TOO_LARGE`, `METHOD_NOT_ALLOWED` |
+| Any other `Error` with a 4xx `status` (OpenAI, Gemini and other SDK errors) | 502 `BAD_GATEWAY`, non-operational (masked in production) |
+| Errors with a 5xx `status` | Same status, non-operational unless `expose: true` |
 | Anything else (`TypeError`, strings, `null`, ...) | 500 `INTERNAL_SERVER_ERROR` |
 
 - Mapped errors keep the **original stack trace and `cause`**, so logs point at the real throw site.
@@ -439,6 +457,7 @@ Show `error.requestId` to users as a support reference. Your team can then find 
 | `toHttpResponse(err, options?)` | `{ statusCode, body, error }` for any framework. |
 | `toErrorResponse(err, options?)` | The response body only. Alias: `formatError`. |
 | `AppError.format(err, options?)` | Static form of `toErrorResponse`. Alias: `AppError.toResponse`. |
+| `withFaultkit(handler, options?)` | Wrap a fetch-style `(Request) => Response` handler (Next.js, Bun, Workers). |
 | `coerceToAppError(err, coercer?)` | Normalize any thrown value into an `AppError`. |
 | `errorCodeFromStatus(status)` | Closest `ErrorCode` for an HTTP status. |
 | `toErrorStatus(value)` | A valid 400 to 599 status, or `undefined`. |

@@ -22,7 +22,7 @@ export interface FormatErrorOptions {
 
   /**
    * The generic fallback message for non-operational errors in production.
-   * Defaults to "An unexpected error occurred. Our team has been notified."
+   * Defaults to "An unexpected error occurred. Please try again later."
    */
   genericServerErrorMessage?: string;
 
@@ -51,7 +51,7 @@ export interface HttpErrorResponse {
   error: AppError;
 }
 
-const DEFAULT_GENERIC_MESSAGE = "An unexpected error occurred. Our team has been notified.";
+const DEFAULT_GENERIC_MESSAGE = "An unexpected error occurred. Please try again later.";
 
 function resolveIsProduction(value: unknown): boolean {
   if (typeof value === "boolean") return value;

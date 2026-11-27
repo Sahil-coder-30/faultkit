@@ -16,6 +16,7 @@ import {
   ConflictError,
   NotFoundError,
   InternalServerError,
+  BadGatewayError,
 } from "./errors.js";
 import { ErrorCode, type ErrorCoercer, type ErrorCodeValue } from "./types.js";
 
@@ -340,7 +341,26 @@ function coerceObject(obj: object): AppError {
     if (prismaError) return adoptOrigin(prismaError, obj);
   }
 
-  // ── 2i. Third-party error with an HTTP status (http-errors, body-parser, ...) ─
+  // ── 2i. Malformed JSON body (req.json() in Next.js, Hono, ...) ─────────────
+  // shortcut: any JSON SyntaxError becomes 400, so a bad upstream JSON parse is also 400; use errorCoercer to change it.
+  if (name === "SyntaxError" && message !== undefined && /JSON/.test(message)) {
+    return adoptOrigin(new BadRequestError("Malformed JSON in request body."), obj);
+  }
+
+  // ── 2j. Postgres / Supabase (pg SQLSTATE, PostgREST) ──────────────────────
+  if (typeof code === "string" && code in PG_ERRORS && isPostgresError(obj, name)) {
+    return adoptOrigin(PG_ERRORS[code](), obj);
+  }
+
+  // ── 2k. Third-party error with an HTTP status (http-errors, body-parser, ...) ─
+  if (status !== undefined && status < 500 && !isTrustedStatus(obj, name, code)) {
+    // An SDK error (OpenAI, Gemini, ...) carries the upstream's status: a 401 from
+    // the AI provider is not the caller's 401, and its message can hold secrets.
+    return adoptOrigin(
+      new BadGatewayError(),
+      obj
+    );
+  }
   if (status !== undefined) {
     const expose = get(obj, "expose");
     const isOperational = typeof expose === "boolean" ? expose : status < 500;
@@ -360,7 +380,7 @@ function coerceObject(obj: object): AppError {
     );
   }
 
-  // ── 2j. Anything else: an unexpected crash (500) ───────────────────────────
+  // ── 2l. Anything else: an unexpected crash (500) ───────────────────────────
   return adoptOrigin(
     new InternalServerError(message ?? "An unexpected internal server error occurred."),
     obj
@@ -402,6 +422,36 @@ function coercePrisma(code: string, meta: unknown): AppError | undefined {
     default:
       return undefined;
   }
+}
+
+const PG_ERRORS: Readonly<Record<string, () => AppError>> = {
+  "22P02": () => new BadRequestError("Invalid input format."),
+  "23505": () => new ConflictError("A record with this value already exists."),
+  "23503": () => new ConflictError("The operation violates a related-record (foreign key) constraint."),
+  PGRST116: () => new NotFoundError("The requested record could not be found."),
+};
+
+/** pg errors carry `severity`; PostgREST (Supabase) errors carry `hint`. */
+function isPostgresError(obj: object, name: unknown): boolean {
+  if (name === "PostgrestError" || name === "DatabaseError") return true;
+  try {
+    return "severity" in obj || "hint" in obj;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A 4xx status is trusted only from errors meant for the client: http-errors
+ * (`expose: true`), Fastify (`FST_*`), Hono `HTTPException`, or a plain object
+ * literal thrown on purpose. Other Error instances are usually SDK errors.
+ */
+function isTrustedStatus(obj: object, name: unknown, code: unknown): boolean {
+  const expose = get(obj, "expose");
+  if (typeof expose === "boolean") return true;
+  if (name === "HTTPException") return true;
+  if (typeof code === "string" && code.startsWith("FST_")) return true;
+  return !(obj instanceof Error);
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {

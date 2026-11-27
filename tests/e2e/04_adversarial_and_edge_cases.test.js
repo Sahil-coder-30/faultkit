@@ -88,12 +88,14 @@ function createChaosApp() {
   app.get("/third-party-csrf", (_req, _res, next) => {
     const err = new Error("invalid csrf token");
     err.status = 403;
+    err.expose = true; // http-errors (csurf) sets this
     next(err);
   });
 
   app.get("/third-party-ratelimit", (_req, _res, next) => {
     const err = new Error("Too many login attempts");
     err.statusCode = 429;
+    err.expose = true;
     next(err);
   });
 

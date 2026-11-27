@@ -274,7 +274,7 @@ async function run() {
     assert(deadLetterPayload.success === false, "Dead letter payload success is false");
     assert(deadLetterPayload.error.code === "INTERNAL_SERVER_ERROR", "Code is INTERNAL_SERVER_ERROR");
     assert(
-      deadLetterPayload.error.message === "An unexpected error occurred. Our team has been notified.",
+      deadLetterPayload.error.message === "An unexpected error occurred. Please try again later.",
       "Native error message masked in production non-HTTP mode"
     );
     assert(deadLetterPayload.requestId === "msg-queue-001", "Queue message ID attached as requestId");

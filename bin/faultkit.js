@@ -107,10 +107,6 @@ function getBundledSkillContent() {
   if (fs.existsSync(altPath)) {
     return fs.readFileSync(altPath, "utf8");
   }
-  const legacyPath = path.join(PKG_ROOT, "skills", "faultguard", "SKILL.md");
-  if (fs.existsSync(legacyPath)) {
-    return fs.readFileSync(legacyPath, "utf8");
-  }
   throw new Error(`Bundled skill template not found at ${BUNDLED_SKILL_PATH}`);
 }
 

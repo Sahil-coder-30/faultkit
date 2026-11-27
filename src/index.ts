@@ -57,6 +57,7 @@ export {
   type HttpErrorResponse,
 } from "./format.js";
 export { sanitizeDetails, normalizeRequestId } from "./sanitize.js";
+export { withFaultkit, type WithFaultkitOptions } from "./fetch.js";
 
 // ── Observability & Logging ───────────────────────────────────────────────────
 export {

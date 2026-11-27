@@ -119,7 +119,7 @@ export interface ErrorHandlerOptions {
   onError?: (error: AppError, req: Request, originalError: unknown) => void;
 }
 
-const DEFAULT_GENERIC_MESSAGE = "An unexpected error occurred. Our team has been notified.";
+const DEFAULT_GENERIC_MESSAGE = "An unexpected error occurred. Please try again later.";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers

@@ -191,6 +191,7 @@ async function run() {
     // Status = 418 (I'm a Teapot - 4xx client error)
     const err418 = new Error("I am a teapot");
     err418.status = 418;
+    err418.expose = true;
     const res418 = makeMockRes();
     handler(err418, mockReq, res418, () => {});
     assert(res418.statusCode === 418, "418 Teapot accepted as valid 4xx client error");
@@ -215,6 +216,7 @@ async function run() {
     // Fastify/Hono rate limit error with .statusCode = 429
     const rateLimitErr = new Error("Too many requests");
     rateLimitErr.statusCode = 429;
+    rateLimitErr.expose = true;
     const resRate = makeMockRes();
     handler(rateLimitErr, mockReq, resRate, () => {});
     assert(resRate.statusCode === 429, "statusCode 429 mapped to 429");

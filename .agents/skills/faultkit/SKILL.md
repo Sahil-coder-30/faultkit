@@ -110,7 +110,7 @@ app.use(createExpressErrorHandler());  // always last
 | `loggerStyle` | `"auto"` | Force `"object-first"` (Pino, Bunyan) or `"message-first"` (console, Winston) |
 | `includeStackInLog` | `NODE_ENV !== "production"` | Include stack traces in logs. Never sent to clients |
 | `isProduction` | `NODE_ENV === "production"` | Force masking on or off |
-| `genericServerErrorMessage` | "An unexpected error occurred. Our team has been notified." | Text clients see for masked 5xx errors |
+| `genericServerErrorMessage` | "An unexpected error occurred. Please try again later." | Text clients see for masked 5xx errors |
 | `errorCoercer` | none | Map other library errors to faultkit classes (sync only) |
 | `includeRequestId` | `true` | Put the request ID in logs, the body and the response header |
 | `requestIdHeader` | `"x-request-id"` | Header read for the ID and echoed in the response |
@@ -156,18 +156,17 @@ app.onError((err, c) => {
 });
 ```
 
-**Next.js route handler (App Router)**
+**Next.js route handler (App Router), Bun, Workers: any `(Request) => Response`**
 
 ```ts
-export async function GET(req: Request) {
-  try {
-    return Response.json({ success: true, data: await loadData() });
-  } catch (err) {
-    const { statusCode, body } = toHttpResponse(err, { requestId: req.headers.get("x-request-id") ?? undefined });
-    return Response.json(body, { status: statusCode });
-  }
-}
+import { withFaultkit } from "faultkit";
+
+export const GET = withFaultkit(async (req: Request) => {
+  return Response.json({ success: true, data: await loadData() });
+});
 ```
+
+`withFaultkit(handler, options?)` catches any throw, logs it, and returns the JSON contract. It reads `x-request-id` (or `x-correlation-id`), generates a UUID when missing, and sends it back in the `x-request-id` header. Options: `isProduction`, `genericServerErrorMessage`, `errorCoercer`, `logger` (Pino style, or `false`), `onError`.
 
 **AWS Lambda**
 
@@ -211,7 +210,13 @@ The Express handler, `toHttpResponse` and `toErrorResponse` all run `coerceToApp
 | Prisma `P2025` record not found | `NotFoundError` 404 | |
 | Prisma `P2003` foreign key | `ConflictError` 409 | `{ field }` |
 | Prisma `P2000` value too long | `BadRequestError` 400 | `{ field }` |
-| Error with `status` or `statusCode` (http-errors, body-parser) | that status, code from `errorCodeFromStatus` | |
+| Postgres `22P02` invalid input (bad uuid) | `BadRequestError` 400 | |
+| Postgres `23505` unique, `23503` foreign key | `ConflictError` 409 | |
+| Supabase `PGRST116` no rows | `NotFoundError` 404 | |
+| `SyntaxError` from `JSON.parse` / `req.json()` | `BadRequestError` 400 | |
+| Error with a 4xx `status` or `statusCode` and `expose: true` (http-errors, body-parser, Koa), Fastify `FST_*`, Hono `HTTPException`, or a plain object | that status, code from `errorCodeFromStatus` | |
+| Any other Error with a 4xx `status` (OpenAI, Gemini and other SDK errors) | `BadGatewayError` 502, non-operational | |
+| Error with a 5xx `status` | that status, non-operational unless `expose: true` | |
 | Anything else, including thrown strings | `InternalServerError` 500 | |
 
 So do not hand-write `try/catch` around Prisma or Zod just to translate errors. Only catch when you want a different message or class.

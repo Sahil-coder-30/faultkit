@@ -22,7 +22,7 @@ import type { FormatErrorOptions } from "./format.js";
 /** Global brand shared by every copy of faultkit loaded in the process. */
 const APP_ERROR_BRAND = Symbol.for("faultkit.AppError");
 
-const DEFAULT_GENERIC_MESSAGE = "An unexpected error occurred. Our team has been notified.";
+const DEFAULT_GENERIC_MESSAGE = "An unexpected error occurred. Please try again later.";
 
 /** Extra constructor options for `AppError` and custom subclasses. */
 export interface AppErrorOptions {

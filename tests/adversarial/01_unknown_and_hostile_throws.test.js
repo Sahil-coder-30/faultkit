@@ -73,7 +73,7 @@ async function run() {
       new TypeError("Cannot read properties of undefined"),
       new RangeError("Maximum call stack size exceeded"),
       new URIError("URI malformed"),
-      new SyntaxError("Unexpected token in JSON"),
+      new SyntaxError("Unexpected token"),
       new EvalError("Eval error occurred"),
     ];
 
