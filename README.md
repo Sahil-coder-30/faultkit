@@ -28,6 +28,7 @@ Most APIs end up with a different error shape in every route, stack traces leaki
 - **Structured logging included.** A pre-configured [Pino](https://getpino.io) logger with ISO timestamps, secret redaction and an error serializer, ready for Grafana Loki, Datadog or CloudWatch.
 - **Works everywhere.** Express middleware included. Fastify, Hono, Koa, Lambda, Next.js, Socket.io and message queues through framework-agnostic helpers.
 - **Dual CJS and ESM** builds with full TypeScript types.
+- **Ready for AI coding agents.** `npx faultkit init` installs a skill that teaches Claude Code, Cursor, GitHub Copilot and Antigravity how to use faultkit. See [AI coding agents](#ai-coding-agents).
 
 ## Contents
 
@@ -54,6 +55,8 @@ Most APIs end up with a different error shape in every route, stack traces leaki
 ```bash
 npm install faultkit
 ```
+
+Using an AI coding agent? Also run `npx faultkit init` to install the faultkit skill. See [AI coding agents](#ai-coding-agents).
 
 Express is an optional peer dependency. Install it only if you use `faultkit/express`:
 
@@ -460,15 +463,76 @@ Show `error.requestId` to users as a support reference. Your team can then find 
 
 ## AI coding agents
 
-faultkit ships an agent skill so coding agents (Claude Code, Cursor, GitHub Copilot, Antigravity) use the package correctly:
+faultkit ships an agent skill: a `SKILL.md` file that teaches coding agents how to use the package. It covers which error class to throw, how to wire the Express handler, the logger options, ready-made recipes and the mistakes to avoid. With it installed, your agent writes faultkit code that matches this README instead of guessing.
+
+### Install the skill
+
+Run this in your project root after `npm install faultkit`:
 
 ```bash
-npx faultkit init                  # auto-detects your setup
-npx faultkit init --target all     # agents, cursor, copilot, claude
-npx faultkit init --dry-run        # preview without writing
+npx faultkit init
 ```
 
-Existing files are never overwritten without `--force`. In shared files such as `CLAUDE.md`, only the FaultKit block is added or updated. Run `npx faultkit --help` for all commands.
+By default it installs the skill for the agents it finds in your project:
+
+| Agent | File written | When |
+|---|---|---|
+| Antigravity and any agent that reads the Agent Skills standard | `.agents/skills/faultkit/SKILL.md` | Always |
+| Cursor | `.cursor/rules/faultkit.mdc` | If a `.cursor/` folder exists |
+| GitHub Copilot | `.github/copilot-instructions.md` | If a `.github/` folder exists |
+| Claude Code | `CLAUDE.md` | Only with `--target claude` or `--target all` |
+
+To pick the agents yourself:
+
+```bash
+npx faultkit init --target claude    # Claude Code (CLAUDE.md)
+npx faultkit init --target cursor    # Cursor only
+npx faultkit init --target copilot   # GitHub Copilot only
+npx faultkit init --target agents    # Agent Skills standard only
+npx faultkit init --target all       # every agent above
+```
+
+### Options
+
+| Option | What it does |
+|---|---|
+| `--target <name>` | `agents`, `cursor`, `copilot`, `claude` or `all`. Default: auto-detect |
+| `--dry-run` | Show what would be written, without touching any file |
+| `-f`, `--force` | Overwrite an existing skill file, or update an outdated faultkit block |
+
+### Safe to run
+
+- Existing files are never overwritten without `--force`.
+- In shared files (`CLAUDE.md`, `.github/copilot-instructions.md`) faultkit only adds its own block between `<!-- BEGIN FAULTKIT INSTRUCTIONS -->` and `<!-- END FAULTKIT INSTRUCTIONS -->`. Your own content is left alone.
+- Running it again is harmless: files that are already up to date are reported as `Identical`.
+
+### After upgrading faultkit
+
+The skill changes with the package. Refresh it after every upgrade:
+
+```bash
+npm install faultkit@latest
+npx faultkit init --force
+```
+
+### Install by hand
+
+The skill also ships inside the package, so you can copy it without the CLI. For example, as a Claude Code project skill:
+
+```bash
+mkdir -p .claude/skills/faultkit
+cp node_modules/faultkit/skills/faultkit/SKILL.md .claude/skills/faultkit/SKILL.md
+```
+
+### Other commands
+
+```bash
+npx faultkit info      # error contract, exports and skill location
+npx faultkit version   # installed version
+npx faultkit --help    # all commands and options
+```
+
+`faultguard` is an older name for the same CLI and still works.
 
 ## Examples
 

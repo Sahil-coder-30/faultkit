@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- README: full guide to installing the agent skill with `npx faultkit init` (targets, files written, options, updating after an upgrade, manual install).
+
 ## [1.2.1] - 2026-11-12
 
 ### Changed
