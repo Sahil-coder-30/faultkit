@@ -130,7 +130,24 @@ function run() {
       const allRes = runCli("init --target all --force", tempDir);
       assert(allRes.status === 0, "init --target all exits with 0");
       assert(fs.existsSync(path.join(tempDir, ".github", "copilot-instructions.md")), "Copilot instructions created");
-      assert(fs.existsSync(path.join(tempDir, "CLAUDE.md")), "CLAUDE.md created");
+      assert(fs.existsSync(path.join(tempDir, ".claude", "skills", "faultkit", "SKILL.md")), "Claude Code skill created");
+      assert(!fs.existsSync(path.join(tempDir, "CLAUDE.md")), "--target all does not touch CLAUDE.md");
+
+      // 5f: CLAUDE.md block only when asked for
+      const mdRes = runCli("init --target claude-md", tempDir);
+      assert(mdRes.status === 0, "init --target claude-md exits with 0");
+      assert(fs.readFileSync(path.join(tempDir, "CLAUDE.md"), "utf8").includes("BEGIN FAULTKIT INSTRUCTIONS"), "CLAUDE.md block created");
+
+      // 5g: auto-detect installs the Claude Code skill when .claude/ exists
+      const autoDir = fs.mkdtempSync(path.join(os.tmpdir(), "faultkit-auto-"));
+      try {
+        fs.mkdirSync(path.join(autoDir, ".claude"));
+        const autoRes = runCli("init", autoDir);
+        assert(autoRes.status === 0, "auto init with .claude/ exits with 0");
+        assert(fs.existsSync(path.join(autoDir, ".claude", "skills", "faultkit", "SKILL.md")), "auto-detect installs Claude Code skill");
+      } finally {
+        fs.rmSync(autoDir, { recursive: true, force: true });
+      }
     } finally {
       // Clean up tempDir
       fs.rmSync(tempDir, { recursive: true, force: true });

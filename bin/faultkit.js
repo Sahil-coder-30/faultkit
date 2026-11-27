@@ -38,13 +38,14 @@ COMMANDS:
   help          Show this help message
 
 OPTIONS FOR 'init':
-  --target <agents|cursor|copilot|claude|all>
+  --target <agents|claude|cursor|copilot|claude-md|all>
                 Specify which coding agent ecosystem to configure:
-                - agents:  Antigravity / Agent Skills standard (.agents/skills/faultkit/SKILL.md)
-                - cursor:  Cursor AI rules (.cursor/rules/faultkit.mdc)
-                - copilot: GitHub Copilot instructions (.github/copilot-instructions.md)
-                - claude:  Claude Code instructions (CLAUDE.md)
-                - all:     Generate integration for all supported agents
+                - agents:    Antigravity / Agent Skills standard (.agents/skills/faultkit/SKILL.md)
+                - claude:    Claude Code skill (.claude/skills/faultkit/SKILL.md)
+                - cursor:    Cursor AI rules (.cursor/rules/faultkit.mdc)
+                - copilot:   GitHub Copilot instructions (.github/copilot-instructions.md)
+                - claude-md: FaultKit block in CLAUDE.md (always loaded, instead of a skill)
+                - all:       agents, claude, cursor and copilot
                 (Default: auto-detects based on project layout, always includes 'agents')
   -f, --force   Overwrite existing files without prompting
   --dry-run     Preview changes without creating or writing any files
@@ -52,6 +53,7 @@ OPTIONS FOR 'init':
 
 EXAMPLES:
   $ npx faultkit init
+  $ npx faultkit init --target claude
   $ npx faultkit init --target cursor
   $ npx faultkit init --target all --force
   $ npx faultkit info
@@ -85,8 +87,9 @@ Guaranteed OpenAPI Error Shape:
   }
 
 Agent Skills:
-  Canonical skill available at:
-  - .agents/skills/faultkit/SKILL.md (install with: npx faultkit init)
+  Install with: npx faultkit init
+  - .agents/skills/faultkit/SKILL.md   (Agent Skills standard)
+  - .claude/skills/faultkit/SKILL.md   (Claude Code, --target claude)
 `);
 }
 
@@ -259,9 +262,9 @@ function runInit(args) {
     }
   }
 
-  const validTargets = new Set(["auto", "all", "agents", "antigravity", "cursor", "copilot", "claude"]);
+  const validTargets = new Set(["auto", "all", "agents", "antigravity", "claude", "cursor", "copilot", "claude-md"]);
   if (!validTargets.has(target)) {
-    console.error(`Error: Invalid target '${target}'. Allowed values: agents, antigravity, cursor, copilot, claude, all, auto.`);
+    console.error(`Error: Invalid target '${target}'. Allowed values: agents, antigravity, claude, cursor, copilot, claude-md, all, auto.`);
     return 1;
   }
 
@@ -276,12 +279,16 @@ function runInit(args) {
   const targets = new Set();
   if (target === "all") {
     targets.add("agents");
+    targets.add("claude");
     targets.add("cursor");
     targets.add("copilot");
-    targets.add("claude");
   } else if (target === "auto") {
     // Default: Always install the canonical Agent Skill standard
     targets.add("agents");
+    // Detect Claude Code
+    if (fs.existsSync(path.join(cwd, ".claude"))) {
+      targets.add("claude");
+    }
     // Detect Cursor
     if (fs.existsSync(path.join(cwd, ".cursor"))) {
       targets.add("cursor");
@@ -301,6 +308,12 @@ function runInit(args) {
     results.push(writeFileSafely(dest, skillContent, options));
   }
 
+  if (targets.has("claude")) {
+    // Claude Code loads skills from .claude/skills/<name>/SKILL.md on demand
+    const dest = path.join(cwd, ".claude", "skills", "faultkit", "SKILL.md");
+    results.push(writeFileSafely(dest, skillContent, options));
+  }
+
   if (targets.has("cursor")) {
     const dest = path.join(cwd, ".cursor", "rules", "faultkit.mdc");
     results.push(writeFileSafely(dest, generateCursorMdc(skillContent), options));
@@ -317,7 +330,7 @@ function runInit(args) {
     );
   }
 
-  if (targets.has("claude")) {
+  if (targets.has("claude-md")) {
     const dest = path.join(cwd, "CLAUDE.md");
     results.push(
       appendFileSafely(

@@ -6,7 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- `npx faultkit init --target claude` installs the skill as a Claude Code skill in `.claude/skills/faultkit/SKILL.md`. Auto-detect does this when a `.claude/` folder exists, and `--target all` includes it.
+
 ### Changed
+
+- **CLI:** the old `--target claude` behavior (a faultkit block in `CLAUDE.md`) is now `--target claude-md`. `--target all` no longer writes to `CLAUDE.md`.
 
 - README: full guide to installing the agent skill with `npx faultkit init` (targets, files written, options, updating after an upgrade, manual install).
 

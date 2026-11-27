@@ -28,7 +28,7 @@ Most APIs end up with a different error shape in every route, stack traces leaki
 - **Structured logging included.** A pre-configured [Pino](https://getpino.io) logger with ISO timestamps, secret redaction and an error serializer, ready for Grafana Loki, Datadog or CloudWatch.
 - **Works everywhere.** Express middleware included. Fastify, Hono, Koa, Lambda, Next.js, Socket.io and message queues through framework-agnostic helpers.
 - **Dual CJS and ESM** builds with full TypeScript types.
-- **Ready for AI coding agents.** `npx faultkit init` installs a skill that teaches Claude Code, Cursor, GitHub Copilot and Antigravity how to use faultkit. See [AI coding agents](#ai-coding-agents).
+- **Ready for AI coding agents.** `npx faultkit init` installs a skill into your agent's skills folder that teaches Claude Code, Cursor, GitHub Copilot and Antigravity how to use faultkit. See [AI coding agents](#ai-coding-agents).
 
 ## Contents
 
@@ -478,25 +478,31 @@ By default it installs the skill for the agents it finds in your project:
 | Agent | File written | When |
 |---|---|---|
 | Antigravity and any agent that reads the Agent Skills standard | `.agents/skills/faultkit/SKILL.md` | Always |
+| Claude Code | `.claude/skills/faultkit/SKILL.md` | If a `.claude/` folder exists |
 | Cursor | `.cursor/rules/faultkit.mdc` | If a `.cursor/` folder exists |
 | GitHub Copilot | `.github/copilot-instructions.md` | If a `.github/` folder exists |
-| Claude Code | `CLAUDE.md` | Only with `--target claude` or `--target all` |
 
 To pick the agents yourself:
 
 ```bash
-npx faultkit init --target claude    # Claude Code (CLAUDE.md)
-npx faultkit init --target cursor    # Cursor only
-npx faultkit init --target copilot   # GitHub Copilot only
-npx faultkit init --target agents    # Agent Skills standard only
-npx faultkit init --target all       # every agent above
+npx faultkit init --target claude     # Claude Code skill (.claude/skills/faultkit/SKILL.md)
+npx faultkit init --target cursor     # Cursor only
+npx faultkit init --target copilot    # GitHub Copilot only
+npx faultkit init --target agents     # Agent Skills standard only
+npx faultkit init --target all        # every agent above
+```
+
+Claude Code loads the skill only when a task needs it, so it does not fill your context. If you prefer always-on instructions instead, write a faultkit block into `CLAUDE.md`:
+
+```bash
+npx faultkit init --target claude-md
 ```
 
 ### Options
 
 | Option | What it does |
 |---|---|
-| `--target <name>` | `agents`, `cursor`, `copilot`, `claude` or `all`. Default: auto-detect |
+| `--target <name>` | `agents`, `claude`, `cursor`, `copilot`, `claude-md` or `all`. Default: auto-detect |
 | `--dry-run` | Show what would be written, without touching any file |
 | `-f`, `--force` | Overwrite an existing skill file, or update an outdated faultkit block |
 
@@ -517,11 +523,11 @@ npx faultkit init --force
 
 ### Install by hand
 
-The skill also ships inside the package, so you can copy it without the CLI. For example, as a Claude Code project skill:
+The skill also ships inside the package at `node_modules/faultkit/skills/faultkit/SKILL.md`, so you can copy it anywhere without the CLI. For example, to make it available in every Claude Code project on your machine:
 
 ```bash
-mkdir -p .claude/skills/faultkit
-cp node_modules/faultkit/skills/faultkit/SKILL.md .claude/skills/faultkit/SKILL.md
+mkdir -p ~/.claude/skills/faultkit
+cp node_modules/faultkit/skills/faultkit/SKILL.md ~/.claude/skills/faultkit/SKILL.md
 ```
 
 ### Other commands
