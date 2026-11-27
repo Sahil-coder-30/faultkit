@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- `npx faultkit init` shows an arrow-key menu to pick your coding agents (Claude Code, Codex, Antigravity), with detected agents ticked. No new dependencies. CI and `--yes` keep the auto-detect behavior.
+- `--target codex` and `--target antigravity` write `.agents/skills/faultkit/SKILL.md`, the folder both agents read.
 - `npx faultkit init --target claude` installs the skill as a Claude Code skill in `.claude/skills/faultkit/SKILL.md`. Auto-detect does this when a `.claude/` folder exists, and `--target all` includes it.
 
 ### Changed

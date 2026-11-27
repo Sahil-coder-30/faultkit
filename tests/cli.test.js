@@ -138,6 +138,18 @@ function run() {
       assert(mdRes.status === 0, "init --target claude-md exits with 0");
       assert(fs.readFileSync(path.join(tempDir, "CLAUDE.md"), "utf8").includes("BEGIN FAULTKIT INSTRUCTIONS"), "CLAUDE.md block created");
 
+      // 5f2: codex target writes the shared Agent Skills folder; --yes never prompts
+      const codexDir = fs.mkdtempSync(path.join(os.tmpdir(), "faultkit-codex-"));
+      try {
+        const codexRes = runCli("init --target codex", codexDir);
+        assert(codexRes.status === 0, "init --target codex exits with 0");
+        assert(fs.existsSync(path.join(codexDir, ".agents", "skills", "faultkit", "SKILL.md")), "Codex skill written to .agents/skills");
+        const yesRes = runCli("init --yes", codexDir);
+        assert(yesRes.status === 0 && yesRes.stdout.includes("[Identical]"), "init --yes runs without a menu");
+      } finally {
+        fs.rmSync(codexDir, { recursive: true, force: true });
+      }
+
       // 5g: auto-detect installs the Claude Code skill when .claude/ exists
       const autoDir = fs.mkdtempSync(path.join(os.tmpdir(), "faultkit-auto-"));
       try {

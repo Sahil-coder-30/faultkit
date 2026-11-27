@@ -10,6 +10,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const readline = require("readline");
 
 const PKG_ROOT = path.resolve(__dirname, "..");
 const PKG_JSON = JSON.parse(
@@ -38,15 +39,19 @@ COMMANDS:
   help          Show this help message
 
 OPTIONS FOR 'init':
-  --target <agents|claude|cursor|copilot|claude-md|all>
-                Specify which coding agent ecosystem to configure:
-                - agents:    Antigravity / Agent Skills standard (.agents/skills/faultkit/SKILL.md)
-                - claude:    Claude Code skill (.claude/skills/faultkit/SKILL.md)
+  (no options)  In a terminal, shows a menu to pick your coding agents.
+                In CI or a non-interactive shell, auto-detects instead.
+  --target <claude|codex|antigravity|agents|cursor|copilot|claude-md|all>
+                Skip the menu and configure these agents:
+                - claude:      Claude Code skill (.claude/skills/faultkit/SKILL.md)
+                - codex:       Codex skill (.agents/skills/faultkit/SKILL.md)
+                - antigravity: Antigravity skill (.agents/skills/faultkit/SKILL.md)
+                - agents:      Any Agent Skills standard agent (.agents/skills/faultkit/SKILL.md)
                 - cursor:    Cursor AI rules (.cursor/rules/faultkit.mdc)
                 - copilot:   GitHub Copilot instructions (.github/copilot-instructions.md)
                 - claude-md: FaultKit block in CLAUDE.md (always loaded, instead of a skill)
-                - all:       agents, claude, cursor and copilot
-                (Default: auto-detects based on project layout, always includes 'agents')
+                - all:         agents, claude, cursor and copilot
+  -y, --yes     Skip the menu and auto-detect agents from the project layout
   -f, --force   Overwrite existing files without prompting
   --dry-run     Preview changes without creating or writing any files
   -h, --help    Show help for init command
@@ -234,10 +239,83 @@ function appendFileSafely(targetPath, snippet, options) {
   return { status: "created", path: relPath };
 }
 
+// Agents offered in the interactive menu. Codex and Antigravity both read .agents/skills.
+const AGENT_CHOICES = [
+  { id: "claude", label: "Claude Code", file: ".claude/skills/faultkit/SKILL.md", detect: [".claude", "CLAUDE.md"] },
+  { id: "codex", label: "Codex", file: ".agents/skills/faultkit/SKILL.md", detect: [".codex", "AGENTS.md"] },
+  { id: "antigravity", label: "Antigravity", file: ".agents/skills/faultkit/SKILL.md", detect: [".agent", "GEMINI.md"] },
+];
+
+const color = (code) => (text) => (process.stdout.isTTY && !process.env.NO_COLOR ? `\x1b[${code}m${text}\x1b[0m` : text);
+const dim = color("2");
+const cyan = color("36");
+const green = color("32");
+
+/**
+ * Arrow-key multi-select menu with no dependencies.
+ * Resolves to the picked choices, or null if the user cancels (Esc / Ctrl+C).
+ */
+function promptAgents(choices, cwd) {
+  return new Promise((resolve) => {
+    const input = process.stdin;
+    const out = process.stdout;
+    const selected = choices.map((c) => c.detect.some((f) => fs.existsSync(path.join(cwd, f))));
+    let cursor = 0;
+    let drawn = 0;
+
+    const render = () => {
+      if (drawn) out.write(`\x1b[${drawn}A\x1b[0J`);
+      const rows = [
+        `${cyan("?")} Which coding agents do you use?`,
+        dim("  ↑/↓ move · space select · a all · enter confirm · esc cancel"),
+        ...choices.map((c, i) => {
+          const pointer = i === cursor ? cyan("❯") : " ";
+          const box = selected[i] ? green("◉") : "◯";
+          const label = i === cursor ? cyan(c.label.padEnd(12)) : c.label.padEnd(12);
+          return `${pointer} ${box} ${label} ${dim(c.file)}`;
+        }),
+      ];
+      out.write(rows.join("\n") + "\n");
+      drawn = rows.length;
+    };
+
+    const finish = (result) => {
+      input.removeListener("keypress", onKey);
+      if (input.isTTY) input.setRawMode(false);
+      input.pause();
+      out.write(`\x1b[${drawn}A\x1b[0J\x1b[?25h`);
+      if (result) out.write(`${green("✔")} Agents: ${result.map((c) => c.label).join(", ")}\n`);
+      resolve(result);
+    };
+
+    const onKey = (str, key = {}) => {
+      if ((key.ctrl && key.name === "c") || key.name === "escape") return finish(null);
+      if (key.name === "up" || key.name === "k") cursor = (cursor + choices.length - 1) % choices.length;
+      else if (key.name === "down" || key.name === "j" || key.name === "tab") cursor = (cursor + 1) % choices.length;
+      else if (key.name === "space") selected[cursor] = !selected[cursor];
+      else if (str === "a") selected.fill(!selected.every(Boolean));
+      else if (key.name === "return") {
+        const picked = choices.filter((_, i) => selected[i]);
+        // Enter with nothing ticked means "the one under the cursor"
+        return finish(picked.length ? picked : [choices[cursor]]);
+      }
+      render();
+    };
+
+    readline.emitKeypressEvents(input);
+    input.setRawMode(true);
+    input.resume();
+    input.on("keypress", onKey);
+    out.write("\x1b[?25l");
+    render();
+  });
+}
+
 function runInit(args) {
   let target = "auto";
   let force = false;
   let dryRun = false;
+  let yes = false;
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -253,6 +331,8 @@ function runInit(args) {
       force = true;
     } else if (arg === "--dry-run") {
       dryRun = true;
+    } else if (arg === "-y" || arg === "--yes") {
+      yes = true;
     } else if (arg === "-h" || arg === "--help") {
       printHelp();
       return 0;
@@ -262,19 +342,25 @@ function runInit(args) {
     }
   }
 
-  const validTargets = new Set(["auto", "all", "agents", "antigravity", "claude", "cursor", "copilot", "claude-md"]);
+  const validTargets = new Set(["auto", "all", "agents", "antigravity", "codex", "claude", "cursor", "copilot", "claude-md"]);
   if (!validTargets.has(target)) {
-    console.error(`Error: Invalid target '${target}'. Allowed values: agents, antigravity, claude, cursor, copilot, claude-md, all, auto.`);
+    console.error(`Error: Invalid target '${target}'. Allowed values: claude, codex, antigravity, agents, cursor, copilot, claude-md, all, auto.`);
     return 1;
   }
 
-  console.log(`\n🛡️  Initializing FaultKit AI-Agent Integration...`);
-  if (dryRun) console.log("   (Dry-Run Mode: No files will be modified)\n");
-  else console.log("");
-
-  const skillContent = getBundledSkillContent();
   const cwd = process.cwd();
   const options = { force, dryRun };
+  const interactive = target === "auto" && !yes && process.stdin.isTTY && process.stdout.isTTY;
+
+  if (interactive) {
+    return promptAgents(AGENT_CHOICES, cwd).then((picked) => {
+      if (!picked) {
+        console.log("Cancelled. No files were written.");
+        return 130;
+      }
+      return installTargets(new Set(picked.map((c) => c.id)), cwd, options);
+    });
+  }
 
   const targets = new Set();
   if (target === "all") {
@@ -301,9 +387,19 @@ function runInit(args) {
     targets.add(target);
   }
 
+  return installTargets(targets, cwd, options);
+}
+
+function installTargets(targets, cwd, options) {
+  console.log(`\n🛡️  Initializing FaultKit AI-Agent Integration...`);
+  if (options.dryRun) console.log("   (Dry-Run Mode: No files will be modified)\n");
+  else console.log("");
+
+  const skillContent = getBundledSkillContent();
   const results = [];
 
-  if (targets.has("agents") || targets.has("antigravity")) {
+  // Codex, Antigravity and the Agent Skills standard share one folder, so write it once
+  if (targets.has("agents") || targets.has("antigravity") || targets.has("codex")) {
     const dest = path.join(cwd, ".agents", "skills", "faultkit", "SKILL.md");
     results.push(writeFileSafely(dest, skillContent, options));
   }
@@ -376,14 +472,19 @@ function main() {
   }
 
   if (command === "init") {
-    let exitCode = 1;
-    try {
-      exitCode = runInit(args.slice(1));
-    } catch (err) {
+    const fail = (err) => {
       const reason = err && err.message ? err.message : String(err);
       console.error(`Error: FaultKit init failed: ${reason}`);
+      return 1;
+    };
+    let result;
+    try {
+      result = runInit(args.slice(1));
+    } catch (err) {
+      result = fail(err);
     }
-    process.exit(exitCode);
+    Promise.resolve(result).catch(fail).then((code) => process.exit(code));
+    return;
   }
 
   console.error(`Unknown command: '${command}'\nRun 'npx faultkit --help' for usage.`);

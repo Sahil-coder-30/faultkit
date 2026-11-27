@@ -473,26 +473,38 @@ Run this in your project root after `npm install faultkit`:
 npx faultkit init
 ```
 
-By default it installs the skill for the agents it finds in your project:
+A menu asks which coding agents you use. Agents it finds in your project are ticked already.
 
-| Agent | File written | When |
-|---|---|---|
-| Antigravity and any agent that reads the Agent Skills standard | `.agents/skills/faultkit/SKILL.md` | Always |
-| Claude Code | `.claude/skills/faultkit/SKILL.md` | If a `.claude/` folder exists |
-| Cursor | `.cursor/rules/faultkit.mdc` | If a `.cursor/` folder exists |
-| GitHub Copilot | `.github/copilot-instructions.md` | If a `.github/` folder exists |
-
-To pick the agents yourself:
-
-```bash
-npx faultkit init --target claude     # Claude Code skill (.claude/skills/faultkit/SKILL.md)
-npx faultkit init --target cursor     # Cursor only
-npx faultkit init --target copilot    # GitHub Copilot only
-npx faultkit init --target agents     # Agent Skills standard only
-npx faultkit init --target all        # every agent above
+```text
+? Which coding agents do you use?
+  ↑/↓ move · space select · a all · enter confirm · esc cancel
+❯ ◉ Claude Code  .claude/skills/faultkit/SKILL.md
+  ◯ Codex        .agents/skills/faultkit/SKILL.md
+  ◯ Antigravity  .agents/skills/faultkit/SKILL.md
 ```
 
-Claude Code loads the skill only when a task needs it, so it does not fill your context. If you prefer always-on instructions instead, write a faultkit block into `CLAUDE.md`:
+| Agent | Skill file | Ticked when the project has |
+|---|---|---|
+| Claude Code | `.claude/skills/faultkit/SKILL.md` | `.claude/` or `CLAUDE.md` |
+| Codex | `.agents/skills/faultkit/SKILL.md` | `.codex/` or `AGENTS.md` |
+| Antigravity | `.agents/skills/faultkit/SKILL.md` | `.agent/` or `GEMINI.md` |
+
+Codex and Antigravity read the same folder, so picking both writes one file. Each agent loads the skill only when a task needs it, so it does not fill your context.
+
+To skip the menu, for example in a script or CI, name the agents:
+
+```bash
+npx faultkit init --target claude       # Claude Code
+npx faultkit init --target codex        # Codex
+npx faultkit init --target antigravity  # Antigravity
+npx faultkit init --target cursor       # Cursor rules (.cursor/rules/faultkit.mdc)
+npx faultkit init --target copilot      # GitHub Copilot (.github/copilot-instructions.md)
+npx faultkit init --target all          # all of the above
+```
+
+The menu only shows in an interactive terminal. In CI, or with `--yes`, faultkit auto-detects instead: it always writes `.agents/skills/faultkit/SKILL.md`, and adds Claude Code, Cursor or Copilot when it finds `.claude/`, `.cursor/` or `.github/`.
+
+If you prefer always-on instructions in `CLAUDE.md` instead of a skill:
 
 ```bash
 npx faultkit init --target claude-md
@@ -502,7 +514,8 @@ npx faultkit init --target claude-md
 
 | Option | What it does |
 |---|---|
-| `--target <name>` | `agents`, `claude`, `cursor`, `copilot`, `claude-md` or `all`. Default: auto-detect |
+| `--target <name>` | `claude`, `codex`, `antigravity`, `agents`, `cursor`, `copilot`, `claude-md` or `all`. Skips the menu |
+| `-y`, `--yes` | Skip the menu and auto-detect agents |
 | `--dry-run` | Show what would be written, without touching any file |
 | `-f`, `--force` | Overwrite an existing skill file, or update an outdated faultkit block |
 
