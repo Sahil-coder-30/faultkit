@@ -220,6 +220,7 @@ async function run() {
             module: "NodeNext",
             moduleResolution: "NodeNext",
             target: "ES2022",
+            types: ["node"],
             strict: true,
             noEmit: true,
             skipLibCheck: false,
