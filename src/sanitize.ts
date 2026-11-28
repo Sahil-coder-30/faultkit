@@ -8,8 +8,25 @@
  */
 
 const MAX_DEPTH = 20;
-/** Longest array kept in details. Larger (or sparse) arrays are cut, so one bad value cannot eat memory. */
+/** Longest array/Set/Map/object kept in details. Larger collections are cut so one bad value cannot eat memory. */
 const MAX_ARRAY_ITEMS = 1000;
+const MAX_OBJECT_KEYS = 1000;
+
+/** Reads a property without letting a throwing getter or proxy trap escape. */
+export function readSafe(obj: unknown, key: PropertyKey, fallback?: unknown): unknown {
+  if (obj === null || (typeof obj !== "object" && typeof obj !== "function")) return fallback;
+  try {
+    return (obj as Record<PropertyKey, unknown>)[key];
+  } catch {
+    return fallback;
+  }
+}
+
+/** Reads a string property safely, returning `fallback` when missing, non-string, or throwing. */
+export function readSafeString(obj: unknown, key: PropertyKey, fallback: string): string {
+  const val = readSafe(obj, key, fallback);
+  return typeof val === "string" ? val : fallback;
+}
 
 /**
  * Sets an own, enumerable property. Unlike `obj[key] = value`, a `"__proto__"`
@@ -109,26 +126,47 @@ function sanitizeValue(value: unknown, ancestors: Set<object>, depth: number): u
 
     if (obj instanceof Map) {
       const out: Record<string, unknown> = {};
+      let count = 0;
       for (const [k, v] of obj) {
+        if (count >= MAX_OBJECT_KEYS) {
+          const size = readSafe(obj, "size");
+          const extra = typeof size === "number" && size > count ? `${size - count} more entries` : "truncated";
+          setOwn(out, "[truncated]", extra);
+          break;
+        }
         const item = sanitizeValue(v, ancestors, depth + 1);
         if (item !== undefined) setOwn(out, safeString(k, "[key]"), item);
+        count++;
       }
       return out;
     }
 
     if (obj instanceof Set) {
       const out: unknown[] = [];
+      let count = 0;
       for (const v of obj) {
+        if (count >= MAX_ARRAY_ITEMS) {
+          const size = readSafe(obj, "size");
+          out.push(typeof size === "number" && size > count ? `[${size - count} more items]` : "[truncated]");
+          break;
+        }
         const item = sanitizeValue(v, ancestors, depth + 1);
         out.push(item === undefined ? null : item);
+        count++;
       }
       return out;
     }
 
     const out: Record<string, unknown> = {};
-    for (const key of Object.keys(obj)) {
+    const keys = Object.keys(obj);
+    const limit = Math.min(keys.length, MAX_OBJECT_KEYS);
+    for (let i = 0; i < limit; i++) {
+      const key = keys[i];
       const item = sanitizeValue(readProp(obj, key), ancestors, depth + 1);
       if (item !== undefined) setOwn(out, key, item);
+    }
+    if (keys.length > limit) {
+      setOwn(out, "[truncated]", `${keys.length - limit} more keys`);
     }
     return out;
   } catch {

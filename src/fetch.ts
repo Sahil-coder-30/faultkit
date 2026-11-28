@@ -8,11 +8,11 @@ import { randomUUID } from "node:crypto";
 import type { AppError } from "./AppError.js";
 import { logger as defaultLogger } from "./logger.js";
 import { toHttpResponse, type FormatErrorOptions } from "./format.js";
-import { normalizeRequestId } from "./sanitize.js";
+import { normalizeRequestId, readSafe } from "./sanitize.js";
 
 export interface WithFaultkitOptions extends Omit<FormatErrorOptions, "requestId"> {
   /** Pino-style logger (`logger.error({ err }, msg)`). Defaults to faultkit's logger. `false` disables logging. */
-  logger?: { warn: (obj: object, msg: string) => void; error: (obj: object, msg: string) => void } | false;
+  logger?: { warn: (obj: object, msg: string) => void; error: (obj: object, msg: string) => void } | false | null;
   /** Called once per handled error (e.g. to report to Sentry). Errors it throws are ignored. */
   onError?: (error: AppError, req: Request, originalError: unknown) => void;
 }
@@ -31,7 +31,9 @@ export function withFaultkit<Args extends unknown[]>(
   handler: (req: Request, ...args: Args) => Response | Promise<Response>,
   options?: WithFaultkitOptions | null
 ): (req: Request, ...args: Args) => Promise<Response> {
-  const { logger = defaultLogger, onError, ...formatOptions } = options ?? {};
+  const opts: WithFaultkitOptions = options && typeof options === "object" ? options : {};
+  const { logger: rawLogger, onError, ...formatOptions } = opts;
+  const logger = rawLogger === false ? false : rawLogger ? rawLogger : defaultLogger;
 
   return async function faultkitHandler(req: Request, ...args: Args): Promise<Response> {
     try {
@@ -53,17 +55,27 @@ export function withFaultkit<Args extends unknown[]>(
 
       try {
         if (logger) {
-          logger[statusCode >= 500 || !error.isOperational ? "error" : "warn"](
-            { err: error, statusCode, requestId, method },
-            `[AppError] ${error.name}: ${error.message}`
-          );
+          const isOp = readSafe(error, "isOperational", statusCode < 500);
+          const errName = readSafe(error, "name", "AppError");
+          const errMsg = readSafe(error, "message", body.error.message);
+          const level = statusCode >= 500 || isOp === false ? "error" : "warn";
+          const logFn = logger[level];
+          if (typeof logFn === "function") {
+            logFn.call(
+              logger,
+              { err: error, statusCode, requestId, method },
+              `[AppError] ${typeof errName === "string" ? errName : "AppError"}: ${typeof errMsg === "string" ? errMsg : body.error.message}`
+            );
+          }
         }
       } catch {
         /* logging must never break the response */
       }
       try {
         // An async hook's rejection must not become an unhandledRejection.
-        if (onError) Promise.resolve(onError(error, req, err)).catch(() => undefined);
+        if (typeof onError === "function") {
+          Promise.resolve(onError(error, req, err)).catch(() => undefined);
+        }
       } catch {
         /* reporting hooks must never break the response */
       }

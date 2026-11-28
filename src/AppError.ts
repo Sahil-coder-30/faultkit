@@ -16,7 +16,7 @@
  */
 
 import { ErrorCode, type ErrorCodeValue, type ErrorResponse } from "./types.js";
-import { sanitizeDetails, normalizeRequestId } from "./sanitize.js";
+import { sanitizeDetails, normalizeRequestId, readSafe, readSafeString } from "./sanitize.js";
 import type { FormatErrorOptions } from "./format.js";
 
 /** Global brand shared by every copy of faultkit loaded in the process. */
@@ -89,14 +89,20 @@ export abstract class AppError extends Error {
     this.details = details === undefined ? null : details;
     this.isOperational = isOperational;
 
-    if (options && typeof options === "object" && "cause" in options) {
-      // Non-enumerable, like the native `cause` property.
-      Object.defineProperty(this, "cause", {
-        value: options.cause,
-        enumerable: false,
-        writable: true,
-        configurable: true,
-      });
+    if (options && typeof options === "object") {
+      try {
+        if ("cause" in options) {
+          // Non-enumerable, like the native `cause` property.
+          Object.defineProperty(this, "cause", {
+            value: (options as { cause?: unknown }).cause,
+            enumerable: false,
+            writable: true,
+            configurable: true,
+          });
+        }
+      } catch {
+        /* ignore unreadable options.cause */
+      }
     }
 
     // Capture a clean stack trace that points to the throw site, not this constructor.
@@ -140,12 +146,16 @@ export abstract class AppError extends Error {
       options !== null && typeof options === "object" ? options.requestId : undefined
     );
 
+    const code = readSafeString(this, "errorCode", ErrorCode.INTERNAL_SERVER_ERROR);
+    const message = readSafeString(this, "message", DEFAULT_GENERIC_MESSAGE);
+    const details = sanitizeDetails(readSafe(this, "details", "[Unreadable]"));
+
     return {
       success: false as const,
       error: {
-        code: this.errorCode,
-        message: this.message,
-        details: sanitizeDetails(this.details),
+        code,
+        message,
+        details,
         ...(requestId ? { requestId } : {}),
       },
       ...(requestId ? { requestId } : {}),
@@ -180,12 +190,13 @@ export abstract class AppError extends Error {
         ? opts.isProduction
         : typeof process !== "undefined" && process.env?.NODE_ENV === "production";
     const isApp = err instanceof AppError;
-    const mask = !isApp || (isProduction && !(err as AppError).isOperational);
-    const code = isApp ? (err as AppError).errorCode : ErrorCode.INTERNAL_SERVER_ERROR;
+    const isOp = isApp ? readSafe(err, "isOperational", true) !== false : false;
+    const mask = !isApp || (isProduction && !isOp);
+    const code = isApp ? readSafeString(err, "errorCode", ErrorCode.INTERNAL_SERVER_ERROR) : ErrorCode.INTERNAL_SERVER_ERROR;
     const message = mask
       ? opts.genericServerErrorMessage || DEFAULT_GENERIC_MESSAGE
-      : (err as AppError).message;
-    const details = mask ? null : sanitizeDetails((err as AppError).details);
+      : readSafeString(err, "message", DEFAULT_GENERIC_MESSAGE);
+    const details = mask ? null : sanitizeDetails(readSafe(err, "details", "[Unreadable]"));
     const requestId = normalizeRequestId(opts.requestId);
 
     return {

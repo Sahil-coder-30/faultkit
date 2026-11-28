@@ -165,6 +165,7 @@ const fetchHandler = withFaultkit(
     onError: (_err, _req, _orig) => {},
   }
 );
+const fetchNullLoggerHandler = withFaultkit(async (_req: Request) => new Response("ok"), { logger: null });
 const fetchRespPromise: Promise<Response> = fetchHandler(new Request("http://localhost/"), { params: { id: "1" } });
 
 const customLogger: Logger = createLogger({ service: "orders", level: "debug" as LogLevel, redact: [...DEFAULT_REDACT_KEYS] });
@@ -193,6 +194,7 @@ export const typeCheckPassed = {
   aliasedResp,
   cleanDetails,
   reqIdStr,
+  fetchNullLoggerHandler,
   fetchRespPromise,
   customLogger,
   subpathLog,

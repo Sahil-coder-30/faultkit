@@ -66,7 +66,12 @@ export {
   createAppErrorSerializer,
   DEFAULT_REDACT_KEYS,
   type Logger,
+  type LogFn,
   type LogLevel,
+  type DestinationStream,
+  type RedactOptions,
+  type ChildLoggerOptions,
+  type FaultKitPinoOptions,
   type FaultKitLoggerOptions,
   type FaultGuardLoggerOptions,
 } from "./logger.js";

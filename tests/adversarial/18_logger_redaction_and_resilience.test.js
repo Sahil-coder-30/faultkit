@@ -289,6 +289,25 @@ async function run() {
         hookCap.entries.length === 1 && hookCap.entries[0].logSerializationError === "user logMethod hook crashed",
         "Throwing custom pinoOptions.hooks.logMethod falls back cleanly"
       );
+
+      // wrapSafeChild fallback with __proto__ + throwing getter must not mutate child prototype
+      const { log: protoLog, entries: protoEntries } = capture();
+      const hostileChildBindings = JSON.parse('{"__proto__":{"pollutedChild":true},"tenantId":"t-99"}');
+      Object.defineProperty(hostileChildBindings, "boom", {
+        enumerable: true,
+        get() {
+          throw new Error("child binding boom");
+        },
+      });
+      const safeChild = protoLog.child(hostileChildBindings);
+      safeChild.info("child ok");
+      assert(
+        ({}).pollutedChild === undefined &&
+          protoEntries.length === 1 &&
+          protoEntries[0].tenantId === "t-99" &&
+          protoEntries[0].boom === "[Unreadable Property]",
+        "wrapSafeChild fallback preserves tenantId and blocks __proto__ prototype mutation"
+      );
     } finally {
       if (origLevel === undefined) delete process.env.LOG_LEVEL;
       else process.env.LOG_LEVEL = origLevel;

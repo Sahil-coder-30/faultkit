@@ -194,18 +194,24 @@ async function run() {
     assert(bundledSkill === agentSkill, "skills/faultkit/SKILL.md and .agents/skills/faultkit/SKILL.md are byte-for-byte identical");
   }
 
-  // ── 5. Strict TypeScript Consumer Matrix (NodeNext, No Express Types) ──────
+  // ── 5. Strict TypeScript Consumer Matrix (NodeNext, No Express/Pino Types) ──
   console.log("\n📋 [5] Strict TypeScript Consumer Compilation (NodeNext, skipLibCheck:false)");
   {
+    const typesDir = path.join(PKG_ROOT, "dist", "types");
+    const dtsFiles = fs.readdirSync(typesDir).filter((f) => f.endsWith(".d.ts"));
+    const leakyExpress = dtsFiles.filter((f) => f !== "express.d.ts" && /from\s+["']express["']/.test(fs.readFileSync(path.join(typesDir, f), "utf8")));
+    const leakyPino = dtsFiles.filter((f) => /from\s+["'](pino|thread-stream)["']/.test(fs.readFileSync(path.join(typesDir, f), "utf8")));
+    assert(leakyExpress.length === 0, "No .d.ts outside express.d.ts imports 'express'", `Leaky files: ${leakyExpress.join(", ")}`);
+    assert(leakyPino.length === 0, "No public .d.ts imports 'pino' or 'thread-stream' (version-independent @types/node)", `Leaky files: ${leakyPino.join(", ")}`);
+
     const tscBin = path.join(PKG_ROOT, "node_modules", ".bin", "tsc");
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fk-ts-matrix-"));
     try {
       fs.mkdirSync(path.join(tmp, "node_modules", "@types"), { recursive: true });
       fs.symlinkSync(PKG_ROOT, path.join(tmp, "node_modules", "faultkit"), "dir");
-      fs.symlinkSync(path.join(PKG_ROOT, "node_modules", "pino"), path.join(tmp, "node_modules", "pino"), "dir");
+      // Intentionally do NOT link @types/express or pino: consumers only have faultkit + @types/node.
       fs.symlinkSync(path.join(PKG_ROOT, "node_modules", "@types", "node"), path.join(tmp, "node_modules", "@types", "node"), "dir");
 
-      // Consumer WITHOUT @types/express importing faultkit and faultkit/logger
       fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "no-exp-ts", type: "module" }));
       fs.writeFileSync(
         path.join(tmp, "tsconfig.json"),
@@ -226,12 +232,16 @@ async function run() {
       fs.writeFileSync(
         path.join(tmp, "consumer.ts"),
         `
+        import { Writable } from "node:stream";
         import { NotFoundError, toHttpResponse, withFaultkit, logger, type ErrorResponse } from "faultkit";
         import { createLogger } from "faultkit/logger";
         const r: ErrorResponse = toHttpResponse(new NotFoundError("x")).body;
         const h = withFaultkit(async (_req: Request) => new Response("ok"), { logger });
-        const l = createLogger({ service: "svc" });
-        export { r, h, l };
+        const stream = new Writable({ write(_c, _e, cb) { cb(); } });
+        const l = createLogger({ service: "svc", level: "debug", destination: stream, pinoOptions: { name: "api" } });
+        const child = l.child({ requestId: "req-1" });
+        child.info({ ok: true }, "ready");
+        export { r, h, l, child };
       `
       );
       let tsNoExpOk = true;
@@ -244,7 +254,7 @@ async function run() {
       }
       assert(
         tsNoExpOk,
-        "Non-Express TS consumer (skipLibCheck:false, exactOptionalPropertyTypes, verbatimModuleSyntax) compiles without @types/express",
+        "Non-Express TS consumer (skipLibCheck:false, exactOptionalPropertyTypes, verbatimModuleSyntax) compiles without @types/express or pino types",
         tsErr
       );
     } finally {

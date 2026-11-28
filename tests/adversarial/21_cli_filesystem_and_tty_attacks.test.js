@@ -132,6 +132,25 @@ async function run() {
           "CLI MUST NOT write through a dangling symlink outside the workspace",
           `outsideTarget created: ${escapedCreated}, exit: ${rSym.status}`
         );
+
+        // 2c-bis. Symlink attack on shared instructions targets (CLAUDE.md & .github/copilot-instructions.md)
+        const outsideClaude = path.join(outsideDir, "secret-claude.txt");
+        fs.writeFileSync(outsideClaude, "DO_NOT_TOUCH", "utf8");
+        fs.symlinkSync(outsideClaude, path.join(symDir, "CLAUDE.md"));
+        const rClaudeSym = runCli(["init", "--target", "claude-md", "--force"], symDir);
+        assert(
+          rClaudeSym.status === 1 && fs.readFileSync(outsideClaude, "utf8") === "DO_NOT_TOUCH",
+          "appendFileSafely MUST NOT overwrite outside file via CLAUDE.md symlink even with --force",
+          `status=${rClaudeSym.status}`
+        );
+
+        fs.symlinkSync(outsideDir, path.join(symDir, ".github"));
+        const rCopilotDirSym = runCli(["init", "--target", "copilot", "--force"], symDir);
+        assert(
+          rCopilotDirSym.status === 1 && !fs.existsSync(path.join(outsideDir, "copilot-instructions.md")),
+          "appendFileSafely MUST NOT traverse symlinked .github directory",
+          `status=${rCopilotDirSym.status}`
+        );
       } finally {
         fs.rmSync(symDir, { recursive: true, force: true });
         fs.rmSync(outsideDir, { recursive: true, force: true });

@@ -237,6 +237,32 @@ async function run() {
       toHttpThrew ? `Threw: ${httpOut && httpOut.message}` : ""
     );
 
+    // 3a-bis. Real AppError instance whose own statusCode property throws on 2nd read
+    const realErrFlaky = new BadRequestError("flaky instance");
+    let instStatusReads = 0;
+    Object.defineProperty(realErrFlaky, "statusCode", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        instStatusReads++;
+        if (instStatusReads > 1) throw new Error("instance statusCode exploded on 2nd read");
+        return 400;
+      },
+    });
+    let realFlakyThrew = false;
+    let realFlakyOut;
+    try {
+      realFlakyOut = toHttpResponse(realErrFlaky);
+    } catch (e) {
+      realFlakyThrew = true;
+      realFlakyOut = e;
+    }
+    assert(
+      !realFlakyThrew && realFlakyOut && realFlakyOut.statusCode === 500 && realFlakyOut.body.success === false,
+      "toHttpResponse survives own AppError instance statusCode getter exploding on 2nd read",
+      realFlakyThrew ? `Threw: ${realFlakyOut && realFlakyOut.message}` : ""
+    );
+
     // 3b. Branded object with throwing getters on name/message/details/stack in Express
     const brandedBomb = {
       [brand]: true,
@@ -269,6 +295,51 @@ async function run() {
       "Express handler MUST NOT crash with HTML/500 uncaught error on branded throwing getters",
       `Actual status: ${res.status}, raw: ${String(res.raw).slice(0, 120)}`
     );
+
+    // 3c. Express with real Pino createLogger + throwing/BigInt/Buffer mutated details must preserve log metadata
+    const { Writable } = require("node:stream");
+    const { createLogger } = require("../../dist/cjs/index.js");
+    for (const includeStackInLog of [false, true]) {
+      const logLines = [];
+      const stream = new Writable({
+        write(chunk, _enc, cb) {
+          for (const line of chunk.toString().split("\n")) {
+            if (line.trim()) logLines.push(JSON.parse(line));
+          }
+          cb();
+        },
+      });
+      const pinoLog = createLogger({ level: "warn" }, stream);
+      const appLog = express();
+      appLog.get("/bad-details", () => {
+        const e = new BadRequestError("bad mutated");
+        const d = { safe: 1, big: 123456789012345678901234567890n, buf: Buffer.alloc(4096, 0x41) };
+        Object.defineProperty(d, "boom", {
+          enumerable: true,
+          get() {
+            throw new Error("mutated details boom");
+          },
+        });
+        e.details = d;
+        throw e;
+      });
+      appLog.use(createExpressErrorHandler({ logger: pinoLog, includeStackInLog }));
+      const rLog = await hit(appLog, "/bad-details", { "x-request-id": "req-keep-meta-1" });
+      const entry = logLines[0];
+      assert(
+        rLog.status === 400 &&
+          entry &&
+          !entry.logSerializationError &&
+          entry.requestId === "req-keep-meta-1" &&
+          entry.statusCode === 400 &&
+          entry.errorCode === ErrorCode.BAD_REQUEST &&
+          entry.details &&
+          entry.details.big === "123456789012345678901234567890" &&
+          entry.details.boom === "[Unreadable]",
+        `Express + Pino (includeStackInLog=${includeStackInLog}) sanitizes mutated details without losing requestId/statusCode`,
+        `Entry: ${JSON.stringify(entry)}`
+      );
+    }
   }
 
   // ── 4. Sub-Router Paths, NotFoundHandler & Request ID Precedence ───────────

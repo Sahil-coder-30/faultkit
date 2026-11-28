@@ -253,6 +253,58 @@ async function run() {
       "500K Uint8Array in details MUST NOT expand into 500K indexed object keys",
       `Actual serialized Uint8Array JSON length: ${typedJsonLen}`
     );
+
+    // 5d. Huge Set / Map / Plain Object (5,000 items/keys) + infinite Set iterator + throwing size getter
+    const hugeSet = new Set(Array.from({ length: 5000 }, (_, i) => i));
+    const hugeMap = new Map(Array.from({ length: 5000 }, (_, i) => [`k${i}`, i]));
+    const hugeObj = Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`k${i}`, i]));
+    const outHugeSet = sanitizeDetails(hugeSet);
+    const outHugeMap = sanitizeDetails(hugeMap);
+    const outHugeObj = sanitizeDetails(hugeObj);
+    assert(Array.isArray(outHugeSet) && outHugeSet.length <= 1001, "Huge Set (5,000) capped cleanly");
+    assert(Object.keys(outHugeMap).length <= 1001, "Huge Map (5,000) capped cleanly");
+    assert(Object.keys(outHugeObj).length <= 1001, "Huge plain Object (5,000) capped cleanly");
+
+    class InfiniteSet extends Set {
+      *[Symbol.iterator]() {
+        let i = 0;
+        while (true) yield i++;
+      }
+      get size() {
+        throw new Error("size bomb");
+      }
+    }
+    const outInfSet = sanitizeDetails(new InfiniteSet());
+    assert(
+      Array.isArray(outInfSet) && outInfSet.length === 1001 && outInfSet[1000] === "[truncated]",
+      "Infinite Set subclass iterator with throwing size getter stops cleanly at 1000 items"
+    );
+
+    // 5e. Hostile options.cause getter on AppError constructor + post-construction throwing details in toJSON
+    const { BadRequestError } = require("../../dist/cjs/index.js");
+    const hostileCauseOpts = {};
+    Object.defineProperty(hostileCauseOpts, "cause", {
+      enumerable: true,
+      get() {
+        throw new Error("constructor cause boom");
+      },
+    });
+    const safeConstructed = new BadRequestError("ok", null, hostileCauseOpts);
+    assert(safeConstructed.message === "ok", "AppError constructor survives throwing options.cause getter");
+
+    const throwingDetailsErr = new BadRequestError("ok");
+    Object.defineProperty(throwingDetailsErr, "details", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        throw new Error("details getter boom");
+      },
+    });
+    const parsedErrJson = JSON.parse(JSON.stringify(throwingDetailsErr));
+    assert(
+      parsedErrJson.success === false && parsedErrJson.error.details === "[Unreadable]",
+      "AppError#toJSON survives throwing details getter"
+    );
   }
 
   // ── 6. Revoked Proxies, Branch Recovery & Prisma Weird Meta ────────────────

@@ -26,7 +26,7 @@ import type { ErrorCoercer } from "./types.js";
 import { NotFoundError } from "./errors.js";
 import { logger as defaultLogger } from "./logger.js";
 import { toHttpResponse } from "./format.js";
-import { normalizeRequestId } from "./sanitize.js";
+import { normalizeRequestId, sanitizeDetails, readSafe } from "./sanitize.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Options
@@ -126,11 +126,7 @@ const DEFAULT_GENERIC_MESSAGE = "An unexpected error occurred. Please try again 
 // ─────────────────────────────────────────────────────────────────────────────
 
 function read(obj: unknown, key: string): unknown {
-  try {
-    return obj !== null && obj !== undefined ? (obj as Record<string, unknown>)[key] : undefined;
-  } catch {
-    return undefined;
-  }
+  return readSafe(obj, key, undefined);
 }
 
 function detectStyle(logger: unknown, style: LoggerStyle | undefined): "object-first" | "message-first" {
@@ -198,14 +194,21 @@ function extractRequestId(
 /** Builds the error object passed to the logger, honoring `includeStackInLog`. */
 function errorForLog(appError: AppError, includeStack: boolean): unknown {
   if (includeStack) return appError;
+  const rawName = readSafe(appError, "name", "AppError");
+  const rawMessage = readSafe(appError, "message", DEFAULT_GENERIC_MESSAGE);
+  const rawStatus = readSafe(appError, "statusCode", 500);
+  const rawCode = readSafe(appError, "errorCode", "INTERNAL_SERVER_ERROR");
+  const rawOperational = readSafe(appError, "isOperational", typeof rawStatus === "number" && rawStatus < 500);
+  const rawDetails = readSafe(appError, "details", "[Unreadable]");
+  const hasDetails = rawDetails !== null && rawDetails !== undefined;
   return {
-    type: appError.name,
-    name: appError.name,
-    message: appError.message,
-    statusCode: appError.statusCode,
-    errorCode: appError.errorCode,
-    isOperational: appError.isOperational,
-    ...(appError.details !== null && appError.details !== undefined ? { details: appError.details } : {}),
+    type: typeof rawName === "string" ? rawName : "AppError",
+    name: typeof rawName === "string" ? rawName : "AppError",
+    message: typeof rawMessage === "string" ? rawMessage : DEFAULT_GENERIC_MESSAGE,
+    statusCode: typeof rawStatus === "number" ? rawStatus : 500,
+    errorCode: typeof rawCode === "string" ? rawCode : "INTERNAL_SERVER_ERROR",
+    isOperational: typeof rawOperational === "boolean" ? rawOperational : false,
+    ...(hasDetails ? { details: sanitizeDetails(rawDetails) } : {}),
   };
 }
 
@@ -290,20 +293,31 @@ export function createExpressErrorHandler(options?: ErrorHandlerOptions | null):
 
     // ── Step 2: Log with appropriate severity & correlation context ──────────
     const headersAlreadySent = Boolean(read(res, "headersSent")) || Boolean(read(res, "writableEnded"));
+    const errName = readSafe(appError, "name", "AppError");
+    const errMessage = readSafe(appError, "message", body.error.message);
+    const errStatus = readSafe(appError, "statusCode", statusCode);
+    const errCode = readSafe(appError, "errorCode", body.error.code);
+    const errOperational = readSafe(appError, "isOperational", statusCode < 500);
+    const errDetails = sanitizeDetails(readSafe(appError, "details", "[Unreadable]"));
+    const errStack = includeStackInLog ? readSafe(appError, "stack", undefined) : undefined;
+    const isOp = typeof errOperational === "boolean" ? errOperational : statusCode < 500;
+
     const logPayload: Record<string, unknown> = {
       err: errorForLog(appError, includeStackInLog),
-      statusCode: appError.statusCode,
-      errorCode: appError.errorCode,
-      isOperational: appError.isOperational,
-      details: appError.details,
+      statusCode: typeof errStatus === "number" ? errStatus : statusCode,
+      errorCode: typeof errCode === "string" ? errCode : body.error.code,
+      isOperational: isOp,
+      details: errDetails,
       path: requestPath(req),
       method: read(req, "method"),
       ...(requestId ? { requestId } : {}),
-      ...(includeStackInLog && appError.stack ? { stack: appError.stack } : {}),
+      ...(typeof errStack === "string" && errStack ? { stack: errStack } : {}),
       ...(headersAlreadySent ? { headersSent: true } : {}),
     };
-    const logMessage = `[AppError] ${appError.name}: ${appError.message}`;
-    const critical = !appError.isOperational || statusCode >= 500 || headersAlreadySent;
+    const safeName = typeof errName === "string" ? errName : "AppError";
+    const safeMsg = typeof errMessage === "string" ? errMessage : body.error.message;
+    const logMessage = `[AppError] ${safeName}: ${safeMsg}`;
+    const critical = !isOp || statusCode >= 500 || headersAlreadySent;
     log(critical ? "error" : "warn", logMessage, logPayload);
 
     if (typeof onError === "function") {

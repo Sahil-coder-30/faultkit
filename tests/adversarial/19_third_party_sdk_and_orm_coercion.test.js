@@ -190,7 +190,26 @@ async function run() {
 
     const mongoEmptyKv = { code: 11000, keyValue: {}, keyPattern: { tenantId: 1, email: 1 } };
     const cMongoEmpty = coerceToAppError(mongoEmptyKv);
-    assert(cMongoEmpty instanceof ConflictError, "Empty keyValue still maps to ConflictError");
+    assert(
+      cMongoEmpty instanceof ConflictError &&
+        cMongoEmpty.message.includes("tenantId") &&
+        cMongoEmpty.message.includes("email") &&
+        cMongoEmpty.details &&
+        cMongoEmpty.details.email === 1,
+      "Empty keyValue falls back to keyPattern for ConflictError message & details",
+      `msg=${cMongoEmpty.message}, details=${JSON.stringify(cMongoEmpty.details)}`
+    );
+
+    const proxyOwnKeysThrow = new Proxy({}, {
+      ownKeys() {
+        throw new Error("ownKeys boom");
+      },
+    });
+    const cMongoProxyKv = coerceToAppError({ code: 11000, keyValue: proxyOwnKeysThrow, keyPattern: { slug: 1 } });
+    assert(
+      cMongoProxyKv instanceof ConflictError && cMongoProxyKv.message.includes("slug"),
+      "Mongo 11000 with Proxy throwing ownKeys in keyValue falls back cleanly to keyPattern"
+    );
 
     // V8 JSON.parse errors across formats
     for (const badJson of ["", "abc", '{"a":1,}']) {

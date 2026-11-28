@@ -65,6 +65,32 @@ async function run() {
       const res = await wrapped(new Request("http://localhost/test"));
       assert(res.status === 404, "Wrapped handler with null options returns 404");
     }
+
+    // 1b. Non-object primitive options & { logger: null } parity (uses default logger instead of silently disabling)
+    const { spawnSync } = require("node:child_process");
+    const path = require("node:path");
+    const primWrapped = withFaultkit(async () => {
+      throw new BadRequestError("prim opts");
+    }, "invalid-primitive-opts");
+    const primRes = await primWrapped(new Request("http://localhost/prim"));
+    assert(primRes.status === 400, "withFaultkit survives non-object primitive options cleanly");
+
+    const pkgEntry = path.resolve(__dirname, "../../dist/cjs/index.js");
+    const childNullLogger = spawnSync(
+      process.execPath,
+      [
+        "-e",
+        `const fk = require(${JSON.stringify(pkgEntry)});
+         const h = fk.withFaultkit(async () => { throw new fk.BadRequestError("null-logger-parity-msg"); }, { logger: null });
+         h(new Request("http://localhost/x")).then(r => process.exit(r.status === 400 ? 0 : 1));`,
+      ],
+      { encoding: "utf8" }
+    );
+    assert(
+      childNullLogger.status === 0 && childNullLogger.stdout.includes("null-logger-parity-msg"),
+      "withFaultkit({ logger: null }) falls back to defaultLogger (Express parity) instead of silencing logs",
+      `status=${childNullLogger.status}, stdout=${childNullLogger.stdout.slice(0, 160)}`
+    );
   }
 
   // ── 2. Malformed Request Objects & Throwing Request Getters ────────────────
@@ -262,6 +288,33 @@ async function run() {
     )(new Request("http://localhost/"));
     assert(resBomb.status === 400 && (await resBomb.json()).success === false, "withFaultkit survives branded throwing bomb");
     assert(safeLogged.length === 1, "withFaultkit still logs branded error safely", `Logged count: ${safeLogged.length}`);
+
+    // Own BadRequestError instance with throwing name/message/isOperational getters passed via errorCoercer passthrough
+    const flakyErr = new BadRequestError("initial");
+    Object.defineProperty(flakyErr, "name", { get() { throw new Error("name boom"); } });
+    Object.defineProperty(flakyErr, "message", { get() { throw new Error("msg boom"); } });
+    const flakyLogged = [];
+    const resFlaky = await withFaultkit(
+      async () => {
+        throw flakyErr;
+      },
+      {
+        logger: {
+          warn: (o, m) => flakyLogged.push({ level: "warn", o, m }),
+          error: (o, m) => flakyLogged.push({ level: "error", o, m }),
+        },
+      }
+    )(new Request("http://localhost/flaky"));
+    const flakyBody = await resFlaky.json();
+    assert(
+      resFlaky.status === 400 &&
+        flakyBody.error.code === ErrorCode.BAD_REQUEST &&
+        typeof flakyBody.requestId === "string" &&
+        flakyLogged.length === 1 &&
+        flakyLogged[0].m.includes("[AppError]"),
+      "withFaultkit preserves status, error.code, requestId and invokes logger when error.name/message getters throw",
+      `status=${resFlaky.status}, body=${JSON.stringify(flakyBody)}, logged=${flakyLogged.length}`
+    );
   }
 
   console.log("\n─────────────────────────────────────────────────────────────");

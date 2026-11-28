@@ -334,10 +334,15 @@ function coerceObject(obj: object): AppError {
 
   // ── 2e. MongoDB / Mongoose Duplicate Key Error (11000 / 11001) ─────────────
   if (code === 11000 || code === "11000" || code === 11001 || code === "11001") {
-    const keyValue = get(obj, "keyValue");
-    const keyPattern = get(obj, "keyPattern");
-    const keys = isPlainRecord(keyValue) ? keyValue : isPlainRecord(keyPattern) ? keyPattern : undefined;
-    const fieldNames = keys && Object.keys(keys).length > 0 ? Object.keys(keys).join(", ") : "record";
+    const keys = nonEmptyRecord(get(obj, "keyValue")) ?? nonEmptyRecord(get(obj, "keyPattern"));
+    let fieldNames = "record";
+    if (keys) {
+      try {
+        fieldNames = Object.keys(keys).join(", ") || "record";
+      } catch {
+        fieldNames = "record";
+      }
+    }
     return adoptOrigin(
       new ConflictError(`Duplicate key error: A record with this ${fieldNames} already exists.`, keys ?? null),
       obj
@@ -482,6 +487,11 @@ function isTrustedStatus(obj: object, name: unknown, code: unknown): boolean {
   return !(obj instanceof Error || types.isNativeError(obj));
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
+function nonEmptyRecord(value: unknown): Record<string, unknown> | undefined {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  try {
+    return Object.keys(value).length > 0 ? (value as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
 }

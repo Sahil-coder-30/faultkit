@@ -130,27 +130,43 @@ function generateClaudeSnippet(skillContent) {
   return `<!-- BEGIN FAULTKIT INSTRUCTIONS -->\n# FaultKit Guidelines\n\n${body}\n<!-- END FAULTKIT INSTRUCTIONS -->`;
 }
 
+/**
+ * Verifies a CLI write/append target is not a symlink (including dangling symlinks)
+ * and, if it already exists, is a regular file. Returns `false` after printing an error
+ * if writing would be unsafe.
+ */
+function isSafeTargetPath(targetPath, relPath) {
+  // Check relative parent segments inside cwd so symlinked directories (e.g. .github -> /etc) cannot escape.
+  const relSegments = relPath && !relPath.startsWith("..") ? relPath.split(path.sep) : [path.basename(targetPath)];
+  let cursor = process.cwd();
+  for (let i = 0; i < relSegments.length; i++) {
+    cursor = path.join(cursor, relSegments[i]);
+    try {
+      if (fs.lstatSync(cursor).isSymbolicLink()) {
+        console.error(`  ❌ [Error]     ${relPath} traverses a symlink; remove it and retry`);
+        return false;
+      }
+    } catch {
+      /* segment does not exist yet */
+      break;
+    }
+  }
+  if (fs.existsSync(targetPath) && !fs.statSync(targetPath).isFile()) {
+    console.error(`  ❌ [Error]     ${relPath} exists but is not a file; remove it and retry`);
+    return false;
+  }
+  return true;
+}
+
 function writeFileSafely(targetPath, content, options) {
   const { force, dryRun } = options;
   const relPath = path.relative(process.cwd(), targetPath);
 
-  // existsSync follows links, so a dangling symlink would be written through.
-  let isLink = false;
-  try {
-    isLink = fs.lstatSync(targetPath).isSymbolicLink();
-  } catch {
-    /* does not exist */
-  }
-  if (isLink) {
-    console.error(`  ❌ [Error]     ${relPath} is a symlink; remove it and retry`);
+  if (!isSafeTargetPath(targetPath, relPath)) {
     return { status: "error", path: relPath };
   }
 
   if (fs.existsSync(targetPath)) {
-    if (!fs.statSync(targetPath).isFile()) {
-      console.error(`  ❌ [Error]     ${relPath} exists but is not a file; remove it and retry`);
-      return { status: "error", path: relPath };
-    }
     const existing = fs.readFileSync(targetPath, "utf8");
     if (existing === content) {
       console.log(`  🔹 [Identical] ${relPath} (already up to date)`);
@@ -189,11 +205,11 @@ function appendFileSafely(targetPath, snippet, options) {
   const relPath = path.relative(process.cwd(), targetPath);
   const block = snippet.trim();
 
+  if (!isSafeTargetPath(targetPath, relPath)) {
+    return { status: "error", path: relPath };
+  }
+
   if (fs.existsSync(targetPath)) {
-    if (!fs.statSync(targetPath).isFile()) {
-      console.error(`  ❌ [Error]     ${relPath} exists but is not a file; remove it and retry`);
-      return { status: "error", path: relPath };
-    }
     const existing = fs.readFileSync(targetPath, "utf8");
     const start = existing.indexOf(BEGIN_MARKER);
     const end = start === -1 ? -1 : existing.indexOf(END_MARKER, start);

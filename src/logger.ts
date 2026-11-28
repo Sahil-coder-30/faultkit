@@ -11,17 +11,105 @@
  *  5. Sensitive data redaction: Hides passwords, tokens, and authorization headers.
  */
 
-import pino, {
-  type Logger as PinoLogger,
-  type LoggerOptions as PinoLoggerOptions,
-  type LevelWithSilentOrString,
-} from "pino";
+import pino, { type LoggerOptions as PinoLoggerOptions } from "pino";
 import { hostname } from "node:os";
 import { AppError } from "./AppError.js";
-import { sanitizeDetails } from "./sanitize.js";
+import { sanitizeDetails, setOwn, readSafe } from "./sanitize.js";
 
-export type Logger = PinoLogger;
-export type LogLevel = LevelWithSilentOrString;
+/** Minimum log level accepted by FaultKit's logger. */
+export type LogLevel =
+  | "fatal"
+  | "error"
+  | "warn"
+  | "info"
+  | "debug"
+  | "trace"
+  | "silent"
+  | (string & {});
+
+/** Pino-compatible log method signature. */
+export interface LogFn {
+  (msg: string, ...args: unknown[]): void;
+  (obj: unknown, msg?: string, ...args: unknown[]): void;
+}
+
+/** Minimal writable destination stream accepted by `createLogger`. */
+export interface DestinationStream {
+  write(msg: string): void;
+}
+
+/** Pino redaction configuration shape. */
+export interface RedactOptions {
+  paths: string[];
+  censor?: string | ((value: unknown, path: string[]) => unknown);
+  remove?: boolean;
+}
+
+/** Options accepted by `logger.child(bindings, options)`. */
+export interface ChildLoggerOptions {
+  level?: LogLevel;
+  serializers?: Record<string, (value: any) => any>;
+  customLevels?: Record<string, number>;
+  formatters?: {
+    level?: (label: string, number: number) => object;
+    bindings?: (bindings: Record<string, any>) => object;
+    log?: (object: object) => object;
+  };
+  redact?: string[] | RedactOptions;
+  msgPrefix?: string;
+}
+
+/**
+ * Self-contained structured logger contract matching Pino's runtime API
+ * without leaking `pino` / `thread-stream` / `@types/node` version coupling
+ * into consumer `.d.ts` builds.
+ */
+export interface Logger {
+  level: LogLevel;
+  readonly levelVal: number;
+  readonly msgPrefix?: string | undefined;
+  fatal: LogFn;
+  error: LogFn;
+  warn: LogFn;
+  info: LogFn;
+  debug: LogFn;
+  trace: LogFn;
+  silent: LogFn;
+  child(bindings: Record<string, any>, options?: ChildLoggerOptions): Logger;
+  isLevelEnabled(level: LogLevel): boolean;
+  bindings(): Record<string, any>;
+  setBindings(bindings: Record<string, any>): void;
+  flush(cb?: (err?: Error) => void): void;
+}
+
+/** Raw Pino configuration options accepted via `createLogger({ pinoOptions })`. */
+export interface FaultKitPinoOptions {
+  level?: LogLevel;
+  name?: string;
+  safe?: boolean;
+  redact?: string[] | RedactOptions;
+  base?: Record<string, unknown> | null;
+  timestamp?: boolean | (() => string);
+  serializers?: Record<string, (value: any) => any>;
+  customLevels?: Record<string, number>;
+  useOnlyCustomLevels?: boolean;
+  messageKey?: string;
+  errorKey?: string;
+  nestedKey?: string;
+  msgPrefix?: string;
+  hooks?: {
+    logMethod?: (
+      inputArgs: unknown[],
+      method: (...args: unknown[]) => void,
+      level: number
+    ) => void;
+    [key: string]: unknown;
+  };
+  formatters?: Record<string, (...args: any[]) => unknown>;
+  mixin?: (mergeObject: object, level: number) => object;
+  transport?: Record<string, unknown>;
+  [key: string]: unknown;
+}
 
 export interface FaultKitLoggerOptions {
   /**
@@ -59,12 +147,12 @@ export interface FaultKitLoggerOptions {
   /**
    * Additional raw Pino logger options for advanced customization.
    */
-  pinoOptions?: PinoLoggerOptions;
+  pinoOptions?: FaultKitPinoOptions;
 
   /**
    * Custom output destination stream (e.g. custom writable stream, file stream).
    */
-  destination?: pino.DestinationStream;
+  destination?: DestinationStream;
 }
 
 /** Backward-compatible alias for FaultKitLoggerOptions */
@@ -129,11 +217,7 @@ function resolveLevel(level: unknown, customLevels: unknown, onlyCustom: boolean
 }
 
 function safeRead(obj: unknown, key: string): unknown {
-  try {
-    return (obj as Record<string, unknown>)[key];
-  } catch {
-    return "[Unreadable Property]";
-  }
+  return readSafe(obj, key, "[Unreadable Property]");
 }
 
 /**
@@ -199,11 +283,11 @@ type LogMethodHook = NonNullable<NonNullable<PinoLoggerOptions["hooks"]>["logMet
  * pino `logMethod` hook that makes every log call crash-proof. It runs for
  * every level, every child logger, and survives `logger.level` changes.
  */
-function createSafeLogMethod(userHook?: LogMethodHook): LogMethodHook {
-  return function safeLogMethod(this: PinoLogger, inputArgs: Parameters<LogMethodHook>[0], method, level) {
+function createSafeLogMethod(userHook?: NonNullable<FaultKitPinoOptions["hooks"]>["logMethod"]): LogMethodHook {
+  return function safeLogMethod(this: Logger, inputArgs: Parameters<LogMethodHook>[0], method, level) {
     try {
       if (typeof userHook === "function") {
-        return userHook.call(this, inputArgs, method, level);
+        return userHook.call(this, inputArgs, method as (...args: unknown[]) => void, level);
       }
       return method.apply(this, inputArgs as Parameters<typeof method>);
     } catch (err) {
@@ -246,7 +330,7 @@ function createSafeLogMethod(userHook?: LogMethodHook): LogMethodHook {
  */
 export function createLogger(
   options?: FaultKitLoggerOptions | null,
-  destination?: pino.DestinationStream
+  destination?: DestinationStream
 ): Logger {
   const opts: FaultKitLoggerOptions = options && typeof options === "object" ? options : {};
   const {
@@ -256,7 +340,7 @@ export function createLogger(
     includeStackInLog = true,
     destination: optDestination,
   } = opts;
-  const pinoOptions: PinoLoggerOptions =
+  const pinoOptions: FaultKitPinoOptions =
     opts.pinoOptions && typeof opts.pinoOptions === "object" ? opts.pinoOptions : {};
 
   const level = resolveLevel(
@@ -280,7 +364,7 @@ export function createLogger(
   const targetDestination = destination ?? optDestination;
   const errSerializer = createAppErrorSerializer(includeStackInLog);
 
-  const pinoConfig: PinoLoggerOptions = {
+  const pinoConfig = {
     timestamp: pino.stdTimeFunctions.isoTime,
     redact: {
       paths: Array.isArray(redact) ? redact : DEFAULT_REDACT_KEYS,
@@ -300,10 +384,10 @@ export function createLogger(
       ...(pinoOptions.hooks || {}),
       logMethod: createSafeLogMethod(pinoOptions.hooks?.logMethod),
     },
-  };
+  } as PinoLoggerOptions;
 
   const rawLogger = targetDestination ? pino(pinoConfig, targetDestination) : pino(pinoConfig);
-  return wrapSafeChild(rawLogger);
+  return wrapSafeChild(rawLogger as unknown as Logger);
 }
 
 function safeHostname(): string | undefined {
@@ -338,7 +422,7 @@ function wrapSafeChild(instance: Logger): Logger {
             /* hostile proxy */
           }
           for (const k of keys) {
-            clean[k] = sanitizeDetails(safeRead(a, k));
+            setOwn(clean, k, sanitizeDetails(safeRead(a, k)));
           }
           return clean;
         });

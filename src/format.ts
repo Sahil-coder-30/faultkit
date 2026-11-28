@@ -8,7 +8,7 @@
 
 import { AppError } from "./AppError.js";
 import { coerceToAppError } from "./coerce.js";
-import { sanitizeDetails, normalizeRequestId } from "./sanitize.js";
+import { sanitizeDetails, normalizeRequestId, readSafe } from "./sanitize.js";
 import type { ErrorResponse, ErrorCoercer } from "./types.js";
 
 export { sanitizeDetails } from "./sanitize.js";
@@ -74,19 +74,29 @@ function buildBody(
   genericMessage: string,
   requestId: string | undefined
 ): ErrorResponse {
-  const shouldMask = isProduction && !appError.isOperational;
+  const isOperational = readSafe(appError, "isOperational", false) === true;
+  const shouldMask = isProduction && !isOperational;
 
   let message: string;
   if (shouldMask) {
     message = genericMessage;
   } else {
-    const raw = appError.message;
-    message = typeof raw === "string" ? raw : String(raw);
+    const raw = readSafe(appError, "message", genericMessage);
+    if (typeof raw === "string") {
+      message = raw;
+    } else {
+      try {
+        message = String(raw);
+      } catch {
+        message = genericMessage;
+      }
+    }
   }
 
-  const details = shouldMask ? null : sanitizeDetails(appError.details);
+  const details = shouldMask ? null : sanitizeDetails(readSafe(appError, "details", "[Unreadable]"));
   // Developer-supplied string codes are kept verbatim; non-strings break the contract.
-  const code = typeof appError.errorCode === "string" ? appError.errorCode : "INTERNAL_SERVER_ERROR";
+  const rawCode = readSafe(appError, "errorCode", "INTERNAL_SERVER_ERROR");
+  const code = typeof rawCode === "string" ? rawCode : "INTERNAL_SERVER_ERROR";
 
   return {
     success: false,
@@ -120,18 +130,33 @@ export function toHttpResponse(err: unknown, options?: FormatErrorOptions | null
     typeof opts.genericServerErrorMessage === "string" && opts.genericServerErrorMessage.length > 0
       ? opts.genericServerErrorMessage
       : DEFAULT_GENERIC_MESSAGE;
+  const requestId = normalizeRequestId(opts.requestId);
+
+  let statusCode = 500;
+  try {
+    statusCode = safeHttpStatus(readSafe(appError, "statusCode", 500));
+  } catch {
+    statusCode = 500;
+  }
 
   let body: ErrorResponse;
   try {
-    body = buildBody(appError, resolveIsProduction(opts.isProduction), genericMessage, normalizeRequestId(opts.requestId));
+    body = buildBody(appError, resolveIsProduction(opts.isProduction), genericMessage, requestId);
   } catch {
+    statusCode = 500;
     body = {
       success: false,
-      error: { code: "INTERNAL_SERVER_ERROR", message: genericMessage, details: null },
+      error: {
+        code: "INTERNAL_SERVER_ERROR",
+        message: genericMessage,
+        details: null,
+        ...(requestId ? { requestId } : {}),
+      },
+      ...(requestId ? { requestId } : {}),
     };
   }
 
-  return { statusCode: safeHttpStatus(appError.statusCode), body, error: appError };
+  return { statusCode, body, error: appError };
 }
 
 /**
